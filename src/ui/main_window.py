@@ -1,8 +1,8 @@
 import tkinter as tk
-from tkinter import ttk, filedialog, messagebox
+from tkinter import ttk, filedialog, messagebox, simpledialog
 from tkinterdnd2 import DND_FILES, TkinterDnD
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Optional, Dict, Any
 from PIL import Image, ImageTk
 
 from ..models.image_file import ImageFile
@@ -10,6 +10,7 @@ from ..models.export_config import ExportConfig, NamingRule, OutputFormat, Water
 from ..core.exif_handler import get_exif_date
 from ..core.watermark_processor import WatermarkProcessor
 from ..utils.file_manager import FileManager
+from ..utils.template_manager import TemplateManager
 
 
 class MainWindow:
@@ -25,7 +26,15 @@ class MainWindow:
         self.thumbnails = {}
         self.image_widgets = []  # Store references to image item widgets
 
+        # Initialize template manager
+        self.template_manager = TemplateManager()
+
         self._setup_ui()
+        self._setup_menu()
+        self._load_startup_config()
+
+        # Save config on window close
+        self.root.protocol("WM_DELETE_WINDOW", self._on_closing)
 
     def _setup_ui(self):
         """Setup UI components."""
@@ -48,6 +57,288 @@ class MainWindow:
         main_frame.columnconfigure(0, weight=2)
         main_frame.columnconfigure(1, weight=1)
         main_frame.rowconfigure(0, weight=1)
+
+    def _setup_menu(self):
+        """Setup menu bar."""
+        menubar = tk.Menu(self.root)
+        self.root.config(menu=menubar)
+
+        # Template menu
+        template_menu = tk.Menu(menubar, tearoff=0)
+        menubar.add_cascade(label="模板", menu=template_menu)
+        template_menu.add_command(label="保存当前配置为模板", command=self._save_template)
+        template_menu.add_command(label="加载模板", command=self._load_template)
+        template_menu.add_command(label="管理模板", command=self._manage_templates)
+        template_menu.add_separator()
+        template_menu.add_command(label="应用设置", command=self._show_app_settings)
+
+    def _get_current_config_dict(self) -> Dict[str, Any]:
+        """Get current configuration as dictionary."""
+        resize_mode_map = {
+            "不缩放": "none",
+            "按宽度": "by_width",
+            "按高度": "by_height",
+            "按百分比": "by_percentage"
+        }
+
+        return {
+            "font_size": self.font_size_var.get(),
+            "font_color": self.font_color_var.get(),
+            "position": self.position_var.get(),
+            "output_format": self.output_format_var.get(),
+            "jpeg_quality": self.jpeg_quality_var.get(),
+            "resize_mode": resize_mode_map[self.resize_mode_var.get()],
+            "resize_value": self.resize_value_var.get() if self.resize_mode_var.get() != "不缩放" else None,
+            "naming_rule": self.naming_rule_var.get(),
+            "custom_text": self.custom_text_var.get(),
+            "output_dir": self.output_dir_var.get(),
+            "allow_overwrite": self.allow_overwrite_var.get()
+        }
+
+    def _apply_config_dict(self, config_dict: Dict[str, Any]):
+        """Apply configuration from dictionary."""
+        resize_mode_reverse_map = {
+            "none": "不缩放",
+            "by_width": "按宽度",
+            "by_height": "按高度",
+            "by_percentage": "按百分比"
+        }
+
+        # Apply all configuration values
+        if "font_size" in config_dict:
+            self.font_size_var.set(config_dict["font_size"])
+        if "font_color" in config_dict:
+            self.font_color_var.set(config_dict["font_color"])
+        if "position" in config_dict:
+            self.position_var.set(config_dict["position"])
+        if "output_format" in config_dict:
+            self.output_format_var.set(config_dict["output_format"])
+        if "jpeg_quality" in config_dict:
+            self.jpeg_quality_var.set(config_dict["jpeg_quality"])
+        if "resize_mode" in config_dict:
+            resize_mode = resize_mode_reverse_map.get(config_dict["resize_mode"], "不缩放")
+            self.resize_mode_var.set(resize_mode)
+        if "resize_value" in config_dict and config_dict["resize_value"] is not None:
+            self.resize_value_var.set(config_dict["resize_value"])
+        if "naming_rule" in config_dict:
+            self.naming_rule_var.set(config_dict["naming_rule"])
+        if "custom_text" in config_dict:
+            self.custom_text_var.set(config_dict["custom_text"])
+        if "output_dir" in config_dict:
+            self.output_dir_var.set(config_dict["output_dir"])
+        if "allow_overwrite" in config_dict:
+            self.allow_overwrite_var.set(config_dict["allow_overwrite"])
+
+    def _load_startup_config(self):
+        """Load configuration on startup."""
+        config_dict = self.template_manager.get_startup_config()
+        if config_dict:
+            self._apply_config_dict(config_dict)
+
+    def _on_closing(self):
+        """Handle window closing event."""
+        # Save current config as last used
+        config_dict = self._get_current_config_dict()
+        self.template_manager.save_last_config(config_dict)
+        self.root.destroy()
+
+    def _save_template(self):
+        """Save current configuration as a template."""
+        name = simpledialog.askstring("保存模板", "请输入模板名称:")
+        if not name:
+            return
+
+        config_dict = self._get_current_config_dict()
+        if self.template_manager.save_template(name, config_dict):
+            messagebox.showinfo("成功", f"模板 '{name}' 已保存")
+        else:
+            messagebox.showerror("错误", "保存模板失败")
+
+    def _load_template(self):
+        """Load a configuration template."""
+        templates = self.template_manager.list_templates()
+        if not templates:
+            messagebox.showinfo("提示", "没有可用的模板")
+            return
+
+        # Create selection dialog
+        dialog = tk.Toplevel(self.root)
+        dialog.title("加载模板")
+        dialog.geometry("400x300")
+        dialog.transient(self.root)
+        dialog.grab_set()
+
+        ttk.Label(dialog, text="选择要加载的模板:", font=('', 10, 'bold')).pack(pady=10)
+
+        # Template listbox
+        list_frame = ttk.Frame(dialog)
+        list_frame.pack(fill=tk.BOTH, expand=True, padx=10, pady=5)
+
+        scrollbar = ttk.Scrollbar(list_frame)
+        scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+
+        template_listbox = tk.Listbox(list_frame, yscrollcommand=scrollbar.set)
+        template_listbox.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        scrollbar.config(command=template_listbox.yview)
+
+        for template in templates:
+            template_listbox.insert(tk.END, template["name"])
+
+        # Buttons
+        btn_frame = ttk.Frame(dialog)
+        btn_frame.pack(pady=10)
+
+        def load_selected():
+            selection = template_listbox.curselection()
+            if not selection:
+                messagebox.showwarning("警告", "请选择一个模板")
+                return
+
+            template_name = template_listbox.get(selection[0])
+            config_dict = self.template_manager.load_template(template_name)
+            if config_dict:
+                self._apply_config_dict(config_dict)
+                messagebox.showinfo("成功", f"已加载模板 '{template_name}'")
+                dialog.destroy()
+            else:
+                messagebox.showerror("错误", "加载模板失败")
+
+        ttk.Button(btn_frame, text="加载", command=load_selected).pack(side=tk.LEFT, padx=5)
+        ttk.Button(btn_frame, text="取消", command=dialog.destroy).pack(side=tk.LEFT, padx=5)
+
+    def _manage_templates(self):
+        """Manage saved templates."""
+        dialog = tk.Toplevel(self.root)
+        dialog.title("管理模板")
+        dialog.geometry("500x400")
+        dialog.transient(self.root)
+        dialog.grab_set()
+
+        ttk.Label(dialog, text="已保存的模板:", font=('', 10, 'bold')).pack(pady=10)
+
+        # Template listbox
+        list_frame = ttk.Frame(dialog)
+        list_frame.pack(fill=tk.BOTH, expand=True, padx=10, pady=5)
+
+        scrollbar = ttk.Scrollbar(list_frame)
+        scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+
+        template_listbox = tk.Listbox(list_frame, yscrollcommand=scrollbar.set)
+        template_listbox.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        scrollbar.config(command=template_listbox.yview)
+
+        def refresh_list():
+            template_listbox.delete(0, tk.END)
+            templates = self.template_manager.list_templates()
+            for template in templates:
+                display_text = f"{template['name']} ({template.get('created_at', 'Unknown')[:10]})"
+                template_listbox.insert(tk.END, display_text)
+            return templates
+
+        templates = refresh_list()
+
+        # Buttons
+        btn_frame = ttk.Frame(dialog)
+        btn_frame.pack(pady=10)
+
+        def delete_selected():
+            selection = template_listbox.curselection()
+            if not selection:
+                messagebox.showwarning("警告", "请选择一个模板")
+                return
+
+            idx = selection[0]
+            if idx >= len(templates):
+                return
+
+            template_name = templates[idx]["name"]
+            if messagebox.askyesno("确认", f"确定要删除模板 '{template_name}' 吗?"):
+                if self.template_manager.delete_template(template_name):
+                    messagebox.showinfo("成功", "模板已删除")
+                    nonlocal templates
+                    templates = refresh_list()
+                else:
+                    messagebox.showerror("错误", "删除模板失败")
+
+        def preview_selected():
+            selection = template_listbox.curselection()
+            if not selection:
+                messagebox.showwarning("警告", "请选择一个模板")
+                return
+
+            idx = selection[0]
+            if idx >= len(templates):
+                return
+
+            template_name = templates[idx]["name"]
+            config_dict = self.template_manager.load_template(template_name)
+            if config_dict:
+                preview_text = "\n".join([f"{k}: {v}" for k, v in config_dict.items()])
+                messagebox.showinfo(f"模板预览: {template_name}", preview_text)
+            else:
+                messagebox.showerror("错误", "加载模板失败")
+
+        ttk.Button(btn_frame, text="预览", command=preview_selected).pack(side=tk.LEFT, padx=5)
+        ttk.Button(btn_frame, text="删除", command=delete_selected).pack(side=tk.LEFT, padx=5)
+        ttk.Button(btn_frame, text="关闭", command=dialog.destroy).pack(side=tk.LEFT, padx=5)
+
+    def _show_app_settings(self):
+        """Show application settings dialog."""
+        dialog = tk.Toplevel(self.root)
+        dialog.title("应用设置")
+        dialog.geometry("450x250")
+        dialog.transient(self.root)
+        dialog.grab_set()
+
+        # Load current settings
+        settings = self.template_manager.load_app_settings()
+
+        # Startup mode frame
+        startup_frame = ttk.LabelFrame(dialog, text="启动行为", padding=10)
+        startup_frame.pack(fill=tk.X, padx=10, pady=10)
+
+        startup_mode_var = tk.StringVar(value=settings.get("startup_mode", "last_used"))
+
+        ttk.Radiobutton(
+            startup_frame,
+            text="使用上次关闭时的配置",
+            variable=startup_mode_var,
+            value="last_used"
+        ).pack(anchor=tk.W, pady=5)
+
+        default_template_frame = ttk.Frame(startup_frame)
+        default_template_frame.pack(anchor=tk.W, pady=5)
+
+        ttk.Radiobutton(
+            default_template_frame,
+            text="使用指定默认模板:",
+            variable=startup_mode_var,
+            value="default_template"
+        ).pack(side=tk.LEFT)
+
+        default_template_var = tk.StringVar(value=settings.get("default_template", ""))
+        template_combo = ttk.Combobox(default_template_frame, textvariable=default_template_var, width=20)
+        templates = self.template_manager.list_templates()
+        template_combo['values'] = [t["name"] for t in templates]
+        template_combo.pack(side=tk.LEFT, padx=5)
+
+        # Buttons
+        btn_frame = ttk.Frame(dialog)
+        btn_frame.pack(pady=20)
+
+        def save_settings():
+            new_settings = {
+                "startup_mode": startup_mode_var.get(),
+                "default_template": default_template_var.get()
+            }
+            if self.template_manager.save_app_settings(new_settings):
+                messagebox.showinfo("成功", "设置已保存")
+                dialog.destroy()
+            else:
+                messagebox.showerror("错误", "保存设置失败")
+
+        ttk.Button(btn_frame, text="保存", command=save_settings).pack(side=tk.LEFT, padx=5)
+        ttk.Button(btn_frame, text="取消", command=dialog.destroy).pack(side=tk.LEFT, padx=5)
 
     def _setup_image_list_panel(self, parent):
         """Setup left panel with image list."""
