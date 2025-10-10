@@ -1,7 +1,7 @@
 from pathlib import Path
 from typing import Optional
 from PIL import Image, ImageDraw, ImageFont
-from ..models.export_config import ExportConfig, OutputFormat, WatermarkPosition
+from ..models.export_config import ExportConfig, OutputFormat, WatermarkPosition, ResizeMode
 
 
 class WatermarkProcessor:
@@ -57,6 +57,11 @@ class WatermarkProcessor:
         """
         try:
             image = Image.open(image_path).convert("RGBA")
+
+            # Resize image if needed
+            if self.config.resize_mode != ResizeMode.NONE:
+                image = self._resize_image(image)
+
             txt_layer = Image.new("RGBA", image.size, (255, 255, 255, 0))
             draw = ImageDraw.Draw(txt_layer)
 
@@ -85,6 +90,36 @@ class WatermarkProcessor:
         except Exception as e:
             print(f"Error adding watermark to {image_path.name}: {e}")
             return None
+
+    def _resize_image(self, image: Image.Image) -> Image.Image:
+        """
+        Resize image based on configuration.
+
+        Args:
+            image: Source image to resize.
+
+        Returns:
+            Resized image.
+        """
+        if self.config.resize_mode == ResizeMode.NONE or self.config.resize_value is None:
+            return image
+
+        width, height = image.size
+
+        if self.config.resize_mode == ResizeMode.BY_WIDTH:
+            new_width = self.config.resize_value
+            new_height = int(height * (new_width / width))
+        elif self.config.resize_mode == ResizeMode.BY_HEIGHT:
+            new_height = self.config.resize_value
+            new_width = int(width * (new_height / height))
+        elif self.config.resize_mode == ResizeMode.BY_PERCENTAGE:
+            scale = self.config.resize_value / 100.0
+            new_width = int(width * scale)
+            new_height = int(height * scale)
+        else:
+            return image
+
+        return image.resize((new_width, new_height), Image.Resampling.LANCZOS)
 
     def _calculate_position(
         self,
@@ -119,7 +154,7 @@ class WatermarkProcessor:
             # Convert based on output format
             if self.config.output_format == OutputFormat.JPEG:
                 output_image = image.convert("RGB")
-                output_image.save(output_path, "JPEG", quality=95)
+                output_image.save(output_path, "JPEG", quality=self.config.jpeg_quality)
             else:  # PNG
                 output_image = image.convert("RGBA")
                 output_image.save(output_path, "PNG")

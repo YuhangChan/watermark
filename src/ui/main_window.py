@@ -6,7 +6,7 @@ from typing import List, Optional
 from PIL import Image, ImageTk
 
 from ..models.image_file import ImageFile
-from ..models.export_config import ExportConfig, NamingRule, OutputFormat, WatermarkPosition
+from ..models.export_config import ExportConfig, NamingRule, OutputFormat, WatermarkPosition, ResizeMode
 from ..core.exif_handler import get_exif_date
 from ..core.watermark_processor import WatermarkProcessor
 from ..utils.file_manager import FileManager
@@ -136,6 +136,57 @@ class MainWindow:
         ttk.Radiobutton(format_frame, text="PNG", variable=self.output_format_var,
                        value="PNG").pack(side=tk.LEFT)
         row += 1
+
+        # JPEG quality slider (only visible when JPEG is selected)
+        self.jpeg_quality_label = ttk.Label(settings_frame, text="JPEG质量:")
+        self.jpeg_quality_label.grid(row=row, column=0, sticky=tk.W, pady=5)
+
+        quality_frame = ttk.Frame(settings_frame)
+        quality_frame.grid(row=row, column=1, sticky=(tk.W, tk.E), pady=5)
+
+        self.jpeg_quality_var = tk.IntVar(value=95)
+        self.jpeg_quality_slider = ttk.Scale(
+            quality_frame,
+            from_=0,
+            to=100,
+            orient=tk.HORIZONTAL,
+            variable=self.jpeg_quality_var,
+            command=self._on_quality_change
+        )
+        self.jpeg_quality_slider.pack(side=tk.LEFT, fill=tk.X, expand=True)
+
+        self.jpeg_quality_value_label = ttk.Label(quality_frame, text="95", width=3)
+        self.jpeg_quality_value_label.pack(side=tk.LEFT, padx=(5, 0))
+        row += 1
+
+        # Bind output format change to show/hide quality slider
+        self.output_format_var.trace_add('write', self._on_output_format_change)
+
+        ttk.Separator(settings_frame, orient=tk.HORIZONTAL).grid(
+            row=row, column=0, columnspan=2, sticky=(tk.W, tk.E), pady=10)
+        row += 1
+
+        # Image resize options
+        ttk.Label(settings_frame, text="图片缩放:").grid(row=row, column=0, sticky=tk.W, pady=5)
+        self.resize_mode_var = tk.StringVar(value="不缩放")
+        resize_combo = ttk.Combobox(settings_frame, textvariable=self.resize_mode_var, width=13, state='readonly')
+        resize_combo['values'] = ('不缩放', '按宽度', '按高度', '按百分比')
+        resize_combo.grid(row=row, column=1, sticky=tk.W, pady=5)
+        row += 1
+
+        # Resize value input (only visible when resize mode is not "none")
+        self.resize_value_label = ttk.Label(settings_frame, text="缩放值:")
+        self.resize_value_label.grid(row=row, column=0, sticky=tk.W, pady=5)
+        self.resize_value_label.grid_remove()  # Hide by default
+
+        self.resize_value_var = tk.IntVar(value=1920)
+        self.resize_value_entry = ttk.Entry(settings_frame, textvariable=self.resize_value_var, width=15)
+        self.resize_value_entry.grid(row=row, column=1, sticky=tk.W, pady=5)
+        self.resize_value_entry.grid_remove()  # Hide by default
+        row += 1
+
+        # Bind resize mode change to show/hide value input
+        self.resize_mode_var.trace_add('write', self._on_resize_mode_change)
 
         ttk.Separator(settings_frame, orient=tk.HORIZONTAL).grid(
             row=row, column=0, columnspan=2, sticky=(tk.W, tk.E), pady=10)
@@ -326,6 +377,36 @@ class MainWindow:
             self.allow_overwrite_checkbox.grid_remove()
             self.allow_overwrite_var.set(False)  # Reset when hidden
 
+    def _on_quality_change(self, value):
+        """Update quality label when slider changes."""
+        self.jpeg_quality_value_label.config(text=str(int(float(value))))
+
+    def _on_output_format_change(self, *args):
+        """Show/hide JPEG quality slider based on output format."""
+        if self.output_format_var.get() == "JPEG":
+            self.jpeg_quality_label.grid()
+            self.jpeg_quality_slider.master.grid()
+        else:
+            self.jpeg_quality_label.grid_remove()
+            self.jpeg_quality_slider.master.grid_remove()
+
+    def _on_resize_mode_change(self, *args):
+        """Show/hide resize value input based on resize mode."""
+        mode = self.resize_mode_var.get()
+        if mode != "不缩放":
+            self.resize_value_label.grid()
+            self.resize_value_entry.grid()
+            # Update placeholder text based on mode
+            if mode == "按宽度":
+                self.resize_value_var.set(1920)
+            elif mode == "按高度":
+                self.resize_value_var.set(1080)
+            elif mode == "按百分比":
+                self.resize_value_var.set(80)
+        else:
+            self.resize_value_label.grid_remove()
+            self.resize_value_entry.grid_remove()
+
     def _get_export_config(self) -> Optional[ExportConfig]:
         """Build export configuration from UI."""
         output_dir = self.output_dir_var.get()
@@ -346,6 +427,16 @@ class MainWindow:
         output_format = OutputFormat[self.output_format_var.get()]
         position = WatermarkPosition(self.position_var.get())
 
+        # Map resize mode from Chinese to enum
+        resize_mode_map = {
+            "不缩放": ResizeMode.NONE,
+            "按宽度": ResizeMode.BY_WIDTH,
+            "按高度": ResizeMode.BY_HEIGHT,
+            "按百分比": ResizeMode.BY_PERCENTAGE
+        }
+        resize_mode = resize_mode_map[self.resize_mode_var.get()]
+        resize_value = self.resize_value_var.get() if resize_mode != ResizeMode.NONE else None
+
         return ExportConfig(
             output_dir=output_path,
             naming_rule=naming_rule,
@@ -353,7 +444,10 @@ class MainWindow:
             output_format=output_format,
             font_size=self.font_size_var.get(),
             font_color=self.font_color_var.get(),
-            position=position
+            position=position,
+            jpeg_quality=self.jpeg_quality_var.get(),
+            resize_mode=resize_mode,
+            resize_value=resize_value
         )
 
     def _process_images(self):

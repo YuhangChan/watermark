@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
+from typing import Optional
 
 
 class NamingRule(Enum):
@@ -25,6 +26,14 @@ class WatermarkPosition(Enum):
     CENTER = "center"
 
 
+class ResizeMode(Enum):
+    """Image resize mode options."""
+    NONE = "none"
+    BY_WIDTH = "by_width"
+    BY_HEIGHT = "by_height"
+    BY_PERCENTAGE = "by_percentage"
+
+
 @dataclass
 class ExportConfig:
     """Configuration for exporting watermarked images."""
@@ -36,6 +45,13 @@ class ExportConfig:
     font_size: int = 36
     font_color: str = "white"
     position: WatermarkPosition = WatermarkPosition.BOTTOM_RIGHT
+
+    # JPEG quality control (0-100)
+    jpeg_quality: int = 95
+
+    # Image resize options
+    resize_mode: ResizeMode = ResizeMode.NONE
+    resize_value: Optional[int] = None  # Width, height, or percentage value
 
     def get_output_filename(self, original_path: Path) -> str:
         """Generate output filename based on naming rule."""
