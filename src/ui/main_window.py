@@ -23,6 +23,7 @@ class MainWindow:
 
         self.image_files: List[ImageFile] = []
         self.thumbnails = {}
+        self.image_widgets = []  # Store references to image item widgets
 
         self._setup_ui()
 
@@ -68,16 +69,24 @@ class MainWindow:
         drop_label.drop_target_register(DND_FILES)
         drop_label.dnd_bind('<<Drop>>', self._on_drop)
 
-        # Image listbox with scrollbar
+        # Image list with thumbnails using Canvas
         list_container = ttk.Frame(list_frame)
         list_container.pack(fill=tk.BOTH, expand=True)
 
         scrollbar = ttk.Scrollbar(list_container)
         scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
 
-        self.image_listbox = tk.Listbox(list_container, yscrollcommand=scrollbar.set, height=20)
-        self.image_listbox.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        scrollbar.config(command=self.image_listbox.yview)
+        self.image_canvas = tk.Canvas(list_container, yscrollcommand=scrollbar.set)
+        self.image_canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        scrollbar.config(command=self.image_canvas.yview)
+
+        # Frame inside canvas to hold image items
+        self.image_list_frame = ttk.Frame(self.image_canvas)
+        self.canvas_window = self.image_canvas.create_window((0, 0), window=self.image_list_frame, anchor=tk.NW)
+
+        # Bind canvas resize event
+        self.image_canvas.bind('<Configure>', self._on_canvas_configure)
+        self.image_list_frame.bind('<Configure>', self._on_frame_configure)
 
         # Status label
         self.status_label = ttk.Label(list_frame, text="未加载图片")
@@ -152,6 +161,20 @@ class MainWindow:
             row=row, column=1, sticky=tk.W, pady=5)
         row += 1
 
+        # Allow overwrite checkbox (only visible when keep_original is selected)
+        self.allow_overwrite_var = tk.BooleanVar(value=False)
+        self.allow_overwrite_checkbox = ttk.Checkbutton(
+            settings_frame,
+            text="允许覆盖原文件",
+            variable=self.allow_overwrite_var
+        )
+        self.allow_overwrite_checkbox.grid(row=row, column=0, columnspan=2, sticky=tk.W, pady=5)
+        self.allow_overwrite_checkbox.grid_remove()  # Hide by default
+        row += 1
+
+        # Bind naming rule change to show/hide checkbox
+        self.naming_rule_var.trace_add('write', self._on_naming_rule_change)
+
         ttk.Separator(settings_frame, orient=tk.HORIZONTAL).grid(
             row=row, column=0, columnspan=2, sticky=(tk.W, tk.E), pady=10)
         row += 1
@@ -207,6 +230,53 @@ class MainWindow:
         paths = [Path(f) for f in files]
         self._load_images(paths)
 
+    def _on_canvas_configure(self, event):
+        """Handle canvas resize."""
+        self.image_canvas.itemconfig(self.canvas_window, width=event.width)
+
+    def _on_frame_configure(self, event):
+        """Update canvas scroll region when frame changes."""
+        self.image_canvas.configure(scrollregion=self.image_canvas.bbox("all"))
+
+    def _create_thumbnail(self, img_path: Path) -> Optional[ImageTk.PhotoImage]:
+        """Create a thumbnail for the image."""
+        try:
+            img = Image.open(img_path)
+            img.thumbnail((60, 60), Image.Resampling.LANCZOS)
+            return ImageTk.PhotoImage(img)
+        except Exception:
+            return None
+
+    def _add_image_item(self, image_file: ImageFile):
+        """Add an image item to the list with thumbnail and name."""
+        item_frame = ttk.Frame(self.image_list_frame, relief=tk.RAISED, borderwidth=1)
+        item_frame.pack(fill=tk.X, padx=5, pady=2)
+
+        # Create thumbnail
+        thumbnail = self._create_thumbnail(image_file.path)
+        if thumbnail:
+            self.thumbnails[image_file.path] = thumbnail  # Keep reference
+            thumb_label = ttk.Label(item_frame, image=thumbnail)
+            thumb_label.pack(side=tk.LEFT, padx=5, pady=5)
+
+        # Create text frame
+        text_frame = ttk.Frame(item_frame)
+        text_frame.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=5, pady=5)
+
+        # File name
+        name_label = ttk.Label(text_frame, text=image_file.path.name, font=('', 9, 'bold'))
+        name_label.pack(anchor=tk.W)
+
+        # EXIF date
+        if image_file.exif_date:
+            date_text = f"日期: {image_file.exif_date}"
+        else:
+            date_text = "无EXIF日期"
+        date_label = ttk.Label(text_frame, text=date_text, font=('', 8), foreground='gray')
+        date_label.pack(anchor=tk.W)
+
+        self.image_widgets.append(item_frame)
+
     def _load_images(self, paths: List[Path]):
         """Load images from paths."""
         image_paths = FileManager.get_image_files(paths)
@@ -220,20 +290,21 @@ class MainWindow:
             image_file = ImageFile(path=img_path, exif_date=exif_date)
             self.image_files.append(image_file)
 
-            display_text = f"{img_path.name}"
-            if exif_date:
-                display_text += f" (日期: {exif_date})"
-            else:
-                display_text += " (无EXIF日期)"
-
-            self.image_listbox.insert(tk.END, display_text)
+            # Add to visual list
+            self._add_image_item(image_file)
 
         self._update_status()
 
     def _clear_list(self):
         """Clear image list."""
         self.image_files.clear()
-        self.image_listbox.delete(0, tk.END)
+        self.thumbnails.clear()
+
+        # Destroy all image widgets
+        for widget in self.image_widgets:
+            widget.destroy()
+        self.image_widgets.clear()
+
         self._update_status()
 
     def _update_status(self):
@@ -246,6 +317,14 @@ class MainWindow:
         directory = filedialog.askdirectory(title="选择输出目录")
         if directory:
             self.output_dir_var.set(directory)
+
+    def _on_naming_rule_change(self, *args):
+        """Show/hide the allow overwrite checkbox based on naming rule."""
+        if self.naming_rule_var.get() == "keep_original":
+            self.allow_overwrite_checkbox.grid()
+        else:
+            self.allow_overwrite_checkbox.grid_remove()
+            self.allow_overwrite_var.set(False)  # Reset when hidden
 
     def _get_export_config(self) -> Optional[ExportConfig]:
         """Build export configuration from UI."""
@@ -286,6 +365,24 @@ class MainWindow:
         config = self._get_export_config()
         if not config:
             return
+
+        # Check for overwrite condition
+        naming_rule = self.naming_rule_var.get()
+        if naming_rule == "keep_original" and not self.allow_overwrite_var.get():
+            # Check if output directory matches any input directory
+            output_dir = Path(self.output_dir_var.get()).resolve()
+            for img_file in self.image_files:
+                input_dir = img_file.path.parent.resolve()
+                if output_dir == input_dir:
+                    messagebox.showerror(
+                        "错误",
+                        "选择了保留原名且输出目录与原目录相同,将会覆盖原文件!\n\n"
+                        "请执行以下操作之一:\n"
+                        "1. 选中\"允许覆盖原文件\"复选框\n"
+                        "2. 更改输出目录\n"
+                        "3. 选择其他命名规则(添加前缀或后缀)"
+                    )
+                    return
 
         processor = WatermarkProcessor(config)
         total = len(self.image_files)
