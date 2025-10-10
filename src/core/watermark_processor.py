@@ -1,18 +1,13 @@
 from pathlib import Path
 from typing import Optional
-from PIL import Image, ImageDraw, ImageFont
-from ..models.export_config import ExportConfig, OutputFormat, WatermarkPosition, ResizeMode
+from PIL import Image, ImageDraw, ImageFont, ImageFilter
+from ..models.export_config import ExportConfig, OutputFormat, WatermarkPosition, ResizeMode, WatermarkType
 
 
 class WatermarkProcessor:
     """Handles watermark application to images."""
 
     SUPPORTED_INPUT_FORMATS = {'.jpg', '.jpeg', '.png', '.bmp', '.tiff'}
-    DEFAULT_FONT_PATHS = [
-        "arial.ttf",
-        "C:/Windows/Fonts/arial.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
-    ]
 
     def __init__(self, config: ExportConfig):
         """
@@ -32,13 +27,56 @@ class WatermarkProcessor:
         return self._font
 
     def _load_font(self) -> ImageFont.ImageFont:
-        """Load font from system."""
-        for font_path in self.DEFAULT_FONT_PATHS:
+        """Load font from system with specified family and style."""
+        font_paths = self._get_font_paths()
+
+        for font_path in font_paths:
             try:
                 return ImageFont.truetype(font_path, self.config.font_size)
             except IOError:
                 continue
+
+        # Fallback to default
         return ImageFont.load_default()
+
+    def _get_font_paths(self) -> list:
+        """Get font file paths based on font family and style."""
+        font_family = self.config.font_family.lower()
+        font_paths = []
+
+        # Windows fonts directory
+        windows_fonts = "C:/Windows/Fonts/"
+
+        # Common font mappings
+        font_map = {
+            "arial": ["arial.ttf", "arialbd.ttf", "ariali.ttf", "arialbi.ttf"],
+            "times new roman": ["times.ttf", "timesbd.ttf", "timesi.ttf", "timesbi.ttf"],
+            "courier new": ["cour.ttf", "courbd.ttf", "couri.ttf", "courbi.ttf"],
+            "comic sans ms": ["comic.ttf", "comicbd.ttf", "comici.ttf"],
+            "verdana": ["verdana.ttf", "verdanab.ttf", "verdanai.ttf", "verdanaz.ttf"],
+            "georgia": ["georgia.ttf", "georgiab.ttf", "georgiai.ttf", "georgiaz.ttf"],
+            "calibri": ["calibri.ttf", "calibrib.ttf", "calibrii.ttf", "calibriz.ttf"],
+        }
+
+        font_files = font_map.get(font_family, ["arial.ttf"])
+
+        # Select based on style
+        if self.config.font_bold and self.config.font_italic:
+            font_file = font_files[3] if len(font_files) > 3 else font_files[0]
+        elif self.config.font_bold:
+            font_file = font_files[1] if len(font_files) > 1 else font_files[0]
+        elif self.config.font_italic:
+            font_file = font_files[2] if len(font_files) > 2 else font_files[0]
+        else:
+            font_file = font_files[0]
+
+        font_paths.append(windows_fonts + font_file)
+        font_paths.append(font_file)
+
+        # Linux fallback
+        font_paths.append("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")
+
+        return font_paths
 
     def add_watermark(
         self,
@@ -50,7 +88,7 @@ class WatermarkProcessor:
 
         Args:
             image_path: Path to the source image.
-            watermark_text: Text to use as watermark.
+            watermark_text: Text to use as watermark (EXIF date or custom text).
 
         Returns:
             Watermarked image or None if failed.
@@ -62,34 +100,130 @@ class WatermarkProcessor:
             if self.config.resize_mode != ResizeMode.NONE:
                 image = self._resize_image(image)
 
-            txt_layer = Image.new("RGBA", image.size, (255, 255, 255, 0))
-            draw = ImageDraw.Draw(txt_layer)
-
-            # Get text dimensions
-            try:
-                text_bbox = draw.textbbox((0, 0), watermark_text, font=self.font)
-                text_width = text_bbox[2] - text_bbox[0]
-                text_height = text_bbox[3] - text_bbox[1]
-            except AttributeError:
-                text_width, text_height = draw.textsize(watermark_text, font=self.font)
-
-            # Calculate position
-            img_width, img_height = image.size
-            text_position = self._calculate_position(
-                img_width, img_height, text_width, text_height
-            )
-
-            # Draw watermark
-            draw.text(text_position, watermark_text, font=self.font, fill=self.config.font_color)
-
-            # Composite layers
-            watermarked_image = Image.alpha_composite(image, txt_layer)
+            # Apply watermark based on type
+            if self.config.watermark_type == WatermarkType.IMAGE:
+                watermarked_image = self._add_image_watermark(image)
+            else:  # TEXT or EXIF_DATE
+                watermarked_image = self._add_text_watermark(image, watermark_text)
 
             return watermarked_image
 
         except Exception as e:
             print(f"Error adding watermark to {image_path.name}: {e}")
             return None
+
+    def _add_text_watermark(self, image: Image.Image, text: str) -> Image.Image:
+        """Add text watermark with advanced styling."""
+        # Create text layer
+        txt_layer = Image.new("RGBA", image.size, (255, 255, 255, 0))
+        draw = ImageDraw.Draw(txt_layer)
+
+        # Get text dimensions
+        try:
+            text_bbox = draw.textbbox((0, 0), text, font=self.font)
+            text_width = text_bbox[2] - text_bbox[0]
+            text_height = text_bbox[3] - text_bbox[1]
+        except AttributeError:
+            text_width, text_height = draw.textsize(text, font=self.font)
+
+        # Calculate position
+        img_width, img_height = image.size
+        text_position = self._calculate_position(
+            img_width, img_height, text_width, text_height
+        )
+
+        # Convert color string to RGBA with opacity
+        text_color = self._parse_color_with_opacity(
+            self.config.font_color,
+            self.config.font_opacity
+        )
+
+        # Draw shadow if enabled
+        if self.config.text_shadow:
+            shadow_offset = 2
+            shadow_color = (0, 0, 0, int(255 * self.config.font_opacity / 100 * 0.5))
+            shadow_pos = (text_position[0] + shadow_offset, text_position[1] + shadow_offset)
+            draw.text(shadow_pos, text, font=self.font, fill=shadow_color)
+
+        # Draw stroke if enabled
+        if self.config.text_stroke:
+            stroke_color = (0, 0, 0, int(255 * self.config.font_opacity / 100))
+            for adj_x in range(-self.config.stroke_width, self.config.stroke_width + 1):
+                for adj_y in range(-self.config.stroke_width, self.config.stroke_width + 1):
+                    if adj_x != 0 or adj_y != 0:
+                        stroke_pos = (text_position[0] + adj_x, text_position[1] + adj_y)
+                        draw.text(stroke_pos, text, font=self.font, fill=stroke_color)
+
+        # Draw main text
+        draw.text(text_position, text, font=self.font, fill=text_color)
+
+        # Composite layers
+        return Image.alpha_composite(image, txt_layer)
+
+    def _add_image_watermark(self, image: Image.Image) -> Image.Image:
+        """Add image watermark."""
+        if not self.config.watermark_image_path or not self.config.watermark_image_path.exists():
+            return image
+
+        try:
+            # Load watermark image
+            watermark = Image.open(self.config.watermark_image_path).convert("RGBA")
+
+            # Scale watermark
+            if self.config.watermark_image_scale != 1.0:
+                new_size = (
+                    int(watermark.width * self.config.watermark_image_scale),
+                    int(watermark.height * self.config.watermark_image_scale)
+                )
+                watermark = watermark.resize(new_size, Image.Resampling.LANCZOS)
+
+            # Apply opacity
+            if self.config.watermark_image_opacity < 100:
+                alpha = watermark.split()[3]
+                alpha = alpha.point(lambda p: int(p * self.config.watermark_image_opacity / 100))
+                watermark.putalpha(alpha)
+
+            # Calculate position
+            img_width, img_height = image.size
+            wm_width, wm_height = watermark.size
+            position = self._calculate_position(img_width, img_height, wm_width, wm_height)
+
+            # Create layer and paste watermark
+            watermark_layer = Image.new("RGBA", image.size, (255, 255, 255, 0))
+            watermark_layer.paste(watermark, (int(position[0]), int(position[1])), watermark)
+
+            # Composite
+            return Image.alpha_composite(image, watermark_layer)
+
+        except Exception as e:
+            print(f"Error adding image watermark: {e}")
+            return image
+
+    def _parse_color_with_opacity(self, color: str, opacity: int) -> tuple:
+        """Parse color string and apply opacity."""
+        color_map = {
+            "white": (255, 255, 255),
+            "black": (0, 0, 0),
+            "red": (255, 0, 0),
+            "green": (0, 255, 0),
+            "blue": (0, 0, 255),
+            "yellow": (255, 255, 0),
+            "cyan": (0, 255, 255),
+            "magenta": (255, 0, 255),
+        }
+
+        # Get RGB values
+        if color.startswith("#"):
+            # Hex color
+            color = color.lstrip("#")
+            rgb = tuple(int(color[i:i+2], 16) for i in (0, 2, 4))
+        else:
+            # Named color
+            rgb = color_map.get(color.lower(), (255, 255, 255))
+
+        # Add alpha channel
+        alpha = int(255 * opacity / 100)
+        return (*rgb, alpha)
 
     def _resize_image(self, image: Image.Image) -> Image.Image:
         """

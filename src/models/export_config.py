@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Tuple
 
 
 class NamingRule(Enum):
@@ -34,6 +34,13 @@ class ResizeMode(Enum):
     BY_PERCENTAGE = "by_percentage"
 
 
+class WatermarkType(Enum):
+    """Watermark type options."""
+    TEXT = "text"
+    IMAGE = "image"
+    EXIF_DATE = "exif_date"
+
+
 @dataclass
 class ExportConfig:
     """Configuration for exporting watermarked images."""
@@ -42,9 +49,27 @@ class ExportConfig:
     naming_rule: NamingRule = NamingRule.ADD_SUFFIX
     custom_text: str = "_watermarked"
     output_format: OutputFormat = OutputFormat.JPEG
+
+    # Watermark type
+    watermark_type: WatermarkType = WatermarkType.EXIF_DATE
+
+    # Text watermark settings
+    watermark_text: str = ""  # Custom text for text watermark
+    font_family: str = "Arial"
     font_size: int = 36
+    font_bold: bool = False
+    font_italic: bool = False
     font_color: str = "white"
+    font_opacity: int = 100  # 0-100
+    text_shadow: bool = False
+    text_stroke: bool = False
+    stroke_width: int = 2
     position: WatermarkPosition = WatermarkPosition.BOTTOM_RIGHT
+
+    # Image watermark settings
+    watermark_image_path: Optional[Path] = None
+    watermark_image_scale: float = 1.0  # Scale factor for watermark image
+    watermark_image_opacity: int = 100  # 0-100
 
     # JPEG quality control (0-100)
     jpeg_quality: int = 95
