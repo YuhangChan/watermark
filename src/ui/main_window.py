@@ -40,6 +40,7 @@ class MainWindow:
         self.original_height: int = 0
         self.preview_update_pending: bool = False
         self.preview_update_id: Optional[str] = None
+        self.display_to_original_scale: float = 1.0  # Scale factor from display to original
 
         # Initialize template manager
         self.template_manager = TemplateManager()
@@ -1364,64 +1365,52 @@ class MainWindow:
         try:
             img_file = self.image_files[self.current_preview_index]
 
-            # Load original image at full resolution
-            image = Image.open(img_file.path).convert("RGBA")
+            # Load original image
+            original_image = Image.open(img_file.path).convert("RGBA")
 
-            # Store original dimensions for position calculations
-            self.original_width = image.width
-            self.original_height = image.height
+            # Store original dimensions
+            self.original_width = original_image.width
+            self.original_height = original_image.height
 
-            # For large images, create a preview-sized version first for faster processing
-            max_preview_dimension = 1500  # Process at max 1500px for preview
-            if image.width > max_preview_dimension or image.height > max_preview_dimension:
-                # Calculate scale factor
-                scale = min(max_preview_dimension / image.width, max_preview_dimension / image.height)
-                preview_work_size = (int(image.width * scale), int(image.height * scale))
-                image_for_watermark = image.resize(preview_work_size, Image.Resampling.LANCZOS)
-
-                # Scale font size proportionally for this working size
-                temp_font_scale = scale
-            else:
-                image_for_watermark = image
-                temp_font_scale = 1.0
-
-            # Store the scale factor for font adjustment
-            self._temp_font_scale = temp_font_scale
-
-            # Generate watermark at working resolution
-            watermarked = self._generate_preview_with_watermark(image_for_watermark)
-
-            # Now scale the watermarked result for display
+            # For preview display, resize to fit canvas (500x350)
+            # But keep aspect ratio
             preview_width, preview_height = 500, 350
-            img_ratio = watermarked.width / watermarked.height
+            img_ratio = original_image.width / original_image.height
             canvas_ratio = preview_width / preview_height
 
             if img_ratio > canvas_ratio:
                 # Image is wider
-                new_width = preview_width
-                new_height = int(preview_width / img_ratio)
+                display_width = preview_width
+                display_height = int(preview_width / img_ratio)
             else:
                 # Image is taller
-                new_height = preview_height
-                new_width = int(preview_height * img_ratio)
+                display_height = preview_height
+                display_width = int(preview_height * img_ratio)
 
-            # Store scale for display (not for watermark calculations)
-            self.preview_scale = new_width / watermarked.width
+            # Calculate the scale factor from original to display
+            self.display_to_original_scale = original_image.width / display_width
 
-            # Resize watermarked image for display
-            display_image = watermarked.resize((new_width, new_height), Image.Resampling.LANCZOS)
+            # Create a smaller working image for preview (for performance)
+            # Work at display resolution, then apply watermark at proportional size
+            working_image = original_image.resize((display_width, display_height), Image.Resampling.LANCZOS)
 
-            # Convert to PhotoImage
-            self.preview_photo = ImageTk.PhotoImage(display_image)
+            # Generate watermark at display resolution
+            # The _get_preview_config will scale font sizes appropriately
+            watermarked = self._generate_preview_with_watermark(working_image)
 
-            # Display on canvas
+            # Convert to PhotoImage for display
+            self.preview_photo = ImageTk.PhotoImage(watermarked)
+
+            # Display on canvas (centered)
             self.preview_canvas.delete("all")
-            x = (preview_width - new_width) // 2
-            y = (preview_height - new_height) // 2
+            x = (preview_width - display_width) // 2
+            y = (preview_height - display_height) // 2
             self.preview_canvas.create_image(x, y, anchor=tk.NW, image=self.preview_photo)
 
         except Exception as e:
             print(f"Error updating preview: {e}")
+            import traceback
+            traceback.print_exc()
 
     def _generate_preview_with_watermark(self, image: Image.Image) -> Image.Image:
         """Generate watermarked preview image."""
@@ -1455,7 +1444,7 @@ class MainWindow:
             return image
 
     def _get_preview_config(self, image_size: tuple) -> Optional[ExportConfig]:
-        """Build export config for preview (using actual full-resolution settings)."""
+        """Build export config for preview at display resolution."""
         try:
             # Map string values to enums
             watermark_type_map = {
@@ -1480,10 +1469,11 @@ class MainWindow:
             custom_x = getattr(self, 'custom_position_x', None)
             custom_y = getattr(self, 'custom_position_y', None)
 
-            # Apply font scale if processing at reduced resolution for preview
-            font_scale = getattr(self, '_temp_font_scale', 1.0)
+            # Calculate scale factor from original to preview display
+            scale_factor = 1.0 / getattr(self, 'display_to_original_scale', 1.0)
 
-            # Create config with scaled settings for preview performance
+            # Create config with settings scaled for preview display
+            # This ensures the watermark looks the same size relative to the image
             return ExportConfig(
                 output_dir=Path("."),
                 naming_rule=NamingRule.ADD_SUFFIX,
@@ -1491,21 +1481,21 @@ class MainWindow:
                 output_format=OutputFormat.PNG,
                 # Watermark type
                 watermark_type=watermark_type,
-                # Text watermark settings (scaled for working size)
+                # Text watermark settings (scaled to match display)
                 watermark_text=self.watermark_text_var.get(),
                 font_family=self.font_family_var.get(),
-                font_size=int(self.font_size_var.get() * font_scale),
+                font_size=int(self.font_size_var.get() * scale_factor),
                 font_bold=self.font_bold_var.get(),
                 font_italic=self.font_italic_var.get(),
                 font_color=self.font_color_var.get(),
                 font_opacity=self.font_opacity_var.get(),
                 text_shadow=self.text_shadow_var.get(),
                 text_stroke=self.text_stroke_var.get(),
-                stroke_width=max(1, int(self.stroke_width_var.get() * font_scale)),
+                stroke_width=max(1, int(self.stroke_width_var.get() * scale_factor)),
                 position=position,
-                # Image watermark settings
+                # Image watermark settings (scaled to match display)
                 watermark_image_path=watermark_image_path,
-                watermark_image_scale=self.watermark_image_scale_var.get() * font_scale,
+                watermark_image_scale=self.watermark_image_scale_var.get() * scale_factor,
                 watermark_image_opacity=self.watermark_image_opacity_var.get(),
                 # Rotation
                 rotation_angle=self.rotation_angle_var.get(),
@@ -1516,6 +1506,8 @@ class MainWindow:
 
         except Exception as e:
             print(f"Error building preview config: {e}")
+            import traceback
+            traceback.print_exc()
             return None
 
     def _on_preview_click(self, event):
