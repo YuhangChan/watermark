@@ -20,10 +20,15 @@ class OutputFormat(Enum):
 class WatermarkPosition(Enum):
     """Watermark position options."""
     TOP_LEFT = "top-left"
+    TOP_CENTER = "top-center"
     TOP_RIGHT = "top-right"
-    BOTTOM_LEFT = "bottom-left"
-    BOTTOM_RIGHT = "bottom-right"
+    MIDDLE_LEFT = "middle-left"
     CENTER = "center"
+    MIDDLE_RIGHT = "middle-right"
+    BOTTOM_LEFT = "bottom-left"
+    BOTTOM_CENTER = "bottom-center"
+    BOTTOM_RIGHT = "bottom-right"
+    CUSTOM = "custom"  # For manual drag positioning
 
 
 class ResizeMode(Enum):
@@ -77,6 +82,13 @@ class ExportConfig:
     # Image resize options
     resize_mode: ResizeMode = ResizeMode.NONE
     resize_value: Optional[int] = None  # Width, height, or percentage value
+
+    # Rotation angle (0-360 degrees)
+    rotation_angle: float = 0.0
+
+    # Custom position (for manual drag positioning, as percentages of image size)
+    custom_position_x: Optional[float] = None  # 0.0 to 1.0
+    custom_position_y: Optional[float] = None  # 0.0 to 1.0
 
     def get_output_filename(self, original_path: Path) -> str:
         """Generate output filename based on naming rule."""

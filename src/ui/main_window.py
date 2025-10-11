@@ -20,11 +20,26 @@ class MainWindow:
         """Initialize main window."""
         self.root = root
         self.root.title("图片水印工具")
-        self.root.geometry("1000x700")
+        self.root.geometry("1200x800")
 
         self.image_files: List[ImageFile] = []
         self.thumbnails = {}
         self.image_widgets = []  # Store references to image item widgets
+
+        # Preview related
+        self.current_preview_index: Optional[int] = None
+        self.preview_image: Optional[Image.Image] = None
+        self.preview_photo: Optional[ImageTk.PhotoImage] = None
+        self.preview_scale: float = 1.0
+        self.dragging_watermark: bool = False
+        self.drag_start_x: int = 0
+        self.drag_start_y: int = 0
+        self.custom_position_x: Optional[float] = None
+        self.custom_position_y: Optional[float] = None
+        self.original_width: int = 0
+        self.original_height: int = 0
+        self.preview_update_pending: bool = False
+        self.preview_update_id: Optional[str] = None
 
         # Initialize template manager
         self.template_manager = TemplateManager()
@@ -109,7 +124,9 @@ class MainWindow:
             "naming_rule": self.naming_rule_var.get(),
             "custom_text": self.custom_text_var.get(),
             "output_dir": self.output_dir_var.get(),
-            "allow_overwrite": self.allow_overwrite_var.get()
+            "allow_overwrite": self.allow_overwrite_var.get(),
+            # Rotation
+            "rotation_angle": self.rotation_angle_var.get()
         }
 
     def _apply_config_dict(self, config_dict: Dict[str, Any]):
@@ -171,6 +188,8 @@ class MainWindow:
             self.output_dir_var.set(config_dict["output_dir"])
         if "allow_overwrite" in config_dict:
             self.allow_overwrite_var.set(config_dict["allow_overwrite"])
+        if "rotation_angle" in config_dict:
+            self.rotation_angle_var.set(config_dict["rotation_angle"])
 
     def _load_startup_config(self):
         """Load configuration on startup."""
@@ -384,9 +403,22 @@ class MainWindow:
         ttk.Button(btn_frame, text="取消", command=dialog.destroy).pack(side=tk.LEFT, padx=5)
 
     def _setup_image_list_panel(self, parent):
-        """Setup left panel with image list."""
-        list_frame = ttk.LabelFrame(parent, text="图片列表", padding="10")
+        """Setup left panel with image list and preview."""
+        list_frame = ttk.LabelFrame(parent, text="图片列表与预览", padding="10")
         list_frame.grid(row=0, column=0, sticky=(tk.W, tk.E, tk.N, tk.S), padx=(0, 5))
+
+        # Preview area
+        preview_frame = ttk.LabelFrame(list_frame, text="实时预览", padding="5")
+        preview_frame.pack(fill=tk.BOTH, expand=True, pady=(0, 10))
+
+        # Preview canvas
+        self.preview_canvas = tk.Canvas(preview_frame, bg='gray', width=500, height=350)
+        self.preview_canvas.pack(fill=tk.BOTH, expand=True)
+
+        # Bind mouse events for dragging watermark
+        self.preview_canvas.bind('<Button-1>', self._on_preview_click)
+        self.preview_canvas.bind('<B1-Motion>', self._on_preview_drag)
+        self.preview_canvas.bind('<ButtonRelease-1>', self._on_preview_release)
 
         # Buttons
         btn_frame = ttk.Frame(list_frame)
@@ -410,7 +442,7 @@ class MainWindow:
         scrollbar = ttk.Scrollbar(list_container)
         scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
 
-        self.image_canvas = tk.Canvas(list_container, yscrollcommand=scrollbar.set)
+        self.image_canvas = tk.Canvas(list_container, yscrollcommand=scrollbar.set, height=200)
         self.image_canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         scrollbar.config(command=self.image_canvas.yview)
 
@@ -479,6 +511,7 @@ class MainWindow:
         ttk.Label(self.text_settings_frame, text="水印文本:").grid(
             row=text_row, column=0, sticky=tk.W, pady=5)
         self.watermark_text_var = tk.StringVar(value="Watermark")
+        self.watermark_text_var.trace_add('write', lambda *args: self._update_preview())
         self.watermark_text_entry = ttk.Entry(
             self.text_settings_frame, textvariable=self.watermark_text_var, width=15)
         self.watermark_text_entry.grid(row=text_row, column=1, sticky=tk.W, pady=5)
@@ -487,6 +520,7 @@ class MainWindow:
         # Font family
         ttk.Label(self.text_settings_frame, text="字体:").grid(row=text_row, column=0, sticky=tk.W, pady=5)
         self.font_family_var = tk.StringVar(value="Arial")
+        self.font_family_var.trace_add('write', lambda *args: self._update_preview())
         font_combo = ttk.Combobox(self.text_settings_frame, textvariable=self.font_family_var, width=13)
         font_combo['values'] = ('Arial', 'Times New Roman', 'Courier New', 'Comic Sans MS',
                                 'Verdana', 'Georgia', 'Calibri')
@@ -496,6 +530,7 @@ class MainWindow:
         # Font size
         ttk.Label(self.text_settings_frame, text="字体大小:").grid(row=text_row, column=0, sticky=tk.W, pady=5)
         self.font_size_var = tk.IntVar(value=36)
+        self.font_size_var.trace_add('write', lambda *args: self._update_preview())
         ttk.Spinbox(self.text_settings_frame, from_=10, to=200, textvariable=self.font_size_var, width=15).grid(
             row=text_row, column=1, sticky=tk.W, pady=5)
         text_row += 1
@@ -505,7 +540,9 @@ class MainWindow:
         style_frame = ttk.Frame(self.text_settings_frame)
         style_frame.grid(row=text_row, column=1, sticky=tk.W, pady=5)
         self.font_bold_var = tk.BooleanVar(value=False)
+        self.font_bold_var.trace_add('write', lambda *args: self._update_preview())
         self.font_italic_var = tk.BooleanVar(value=False)
+        self.font_italic_var.trace_add('write', lambda *args: self._update_preview())
         ttk.Checkbutton(style_frame, text="粗体", variable=self.font_bold_var).pack(side=tk.LEFT)
         ttk.Checkbutton(style_frame, text="斜体", variable=self.font_italic_var).pack(side=tk.LEFT)
         text_row += 1
@@ -516,6 +553,7 @@ class MainWindow:
         color_frame.grid(row=text_row, column=1, sticky=tk.W, pady=5)
 
         self.font_color_var = tk.StringVar(value="white")
+        self.font_color_var.trace_add('write', lambda *args: self._update_preview())
         self.color_combo = ttk.Combobox(color_frame, textvariable=self.font_color_var, width=10)
         self.color_combo['values'] = ('white', 'black', 'red', 'blue', 'green', 'yellow', 'cyan', 'magenta')
         self.color_combo.pack(side=tk.LEFT, padx=(0, 5))
@@ -546,6 +584,7 @@ class MainWindow:
 
         # Text shadow
         self.text_shadow_var = tk.BooleanVar(value=False)
+        self.text_shadow_var.trace_add('write', lambda *args: self._update_preview())
         ttk.Checkbutton(self.text_settings_frame, text="添加阴影效果",
                        variable=self.text_shadow_var).grid(
             row=text_row, column=0, columnspan=2, sticky=tk.W, pady=5)
@@ -553,20 +592,64 @@ class MainWindow:
 
         # Text stroke
         self.text_stroke_var = tk.BooleanVar(value=False)
+        self.text_stroke_var.trace_add('write', lambda *args: self._update_preview())
         stroke_frame = ttk.Frame(self.text_settings_frame)
         stroke_frame.grid(row=text_row, column=0, columnspan=2, sticky=tk.W, pady=5)
         ttk.Checkbutton(stroke_frame, text="添加描边效果  宽度:",
                        variable=self.text_stroke_var).pack(side=tk.LEFT)
         self.stroke_width_var = tk.IntVar(value=2)
+        self.stroke_width_var.trace_add('write', lambda *args: self._update_preview())
         ttk.Spinbox(stroke_frame, from_=1, to=10, textvariable=self.stroke_width_var, width=5).pack(side=tk.LEFT)
         text_row += 1
 
         # Position (common for both text and image)
         ttk.Label(self.text_settings_frame, text="水印位置:").grid(row=text_row, column=0, sticky=tk.W, pady=5)
+
+        # Nine-grid position buttons
+        position_grid_frame = ttk.Frame(self.text_settings_frame)
+        position_grid_frame.grid(row=text_row, column=1, sticky=tk.W, pady=5)
+
         self.position_var = tk.StringVar(value="bottom-right")
-        position_combo = ttk.Combobox(self.text_settings_frame, textvariable=self.position_var, width=13)
-        position_combo['values'] = ('top-left', 'top-right', 'bottom-left', 'bottom-right', 'center')
-        position_combo.grid(row=text_row, column=1, sticky=tk.W, pady=5)
+
+        # Create 3x3 grid buttons
+        position_buttons_map = [
+            ["top-left", "top-center", "top-right"],
+            ["middle-left", "center", "middle-right"],
+            ["bottom-left", "bottom-center", "bottom-right"]
+        ]
+
+        button_labels = [
+            ["↖", "↑", "↗"],
+            ["←", "●", "→"],
+            ["↙", "↓", "↘"]
+        ]
+
+        for i, row_positions in enumerate(position_buttons_map):
+            for j, pos in enumerate(row_positions):
+                btn = ttk.Button(
+                    position_grid_frame,
+                    text=button_labels[i][j],
+                    width=3,
+                    command=lambda p=pos: self._set_position(p)
+                )
+                btn.grid(row=i, column=j, padx=1, pady=1)
+
+        text_row += 1
+
+        # Rotation angle
+        ttk.Label(self.text_settings_frame, text="旋转角度:").grid(row=text_row, column=0, sticky=tk.W, pady=5)
+        rotation_frame = ttk.Frame(self.text_settings_frame)
+        rotation_frame.grid(row=text_row, column=1, sticky=(tk.W, tk.E), pady=5)
+
+        self.rotation_angle_var = tk.DoubleVar(value=0.0)
+        self.rotation_slider = ttk.Scale(
+            rotation_frame, from_=0, to=360, orient=tk.HORIZONTAL,
+            variable=self.rotation_angle_var, command=self._on_rotation_change
+        )
+        self.rotation_slider.pack(side=tk.LEFT, fill=tk.X, expand=True)
+
+        self.rotation_value_label = ttk.Label(rotation_frame, text="0°", width=5)
+        self.rotation_value_label.pack(side=tk.LEFT, padx=(5, 0))
         text_row += 1
 
         # === IMAGE WATERMARK SETTINGS ===
@@ -626,10 +709,41 @@ class MainWindow:
         # Position (same as text)
         ttk.Label(self.image_settings_frame, text="水印位置:").grid(
             row=image_row, column=0, sticky=tk.W, pady=5)
+
+        # Nine-grid position buttons
+        image_position_grid_frame = ttk.Frame(self.image_settings_frame)
+        image_position_grid_frame.grid(row=image_row, column=1, sticky=tk.W, pady=5)
+
         self.image_position_var = tk.StringVar(value="bottom-right")
-        image_position_combo = ttk.Combobox(self.image_settings_frame, textvariable=self.image_position_var, width=13)
-        image_position_combo['values'] = ('top-left', 'top-right', 'bottom-left', 'bottom-right', 'center')
-        image_position_combo.grid(row=image_row, column=1, sticky=tk.W, pady=5)
+
+        # Create 3x3 grid buttons for image watermark
+        for i, row_positions in enumerate(position_buttons_map):
+            for j, pos in enumerate(row_positions):
+                btn = ttk.Button(
+                    image_position_grid_frame,
+                    text=button_labels[i][j],
+                    width=3,
+                    command=lambda p=pos: self._set_image_position(p)
+                )
+                btn.grid(row=i, column=j, padx=1, pady=1)
+
+        image_row += 1
+
+        # Rotation angle for image watermark
+        ttk.Label(self.image_settings_frame, text="旋转角度:").grid(
+            row=image_row, column=0, sticky=tk.W, pady=5)
+        image_rotation_frame = ttk.Frame(self.image_settings_frame)
+        image_rotation_frame.grid(row=image_row, column=1, sticky=(tk.W, tk.E), pady=5)
+
+        # Note: rotation_angle_var is shared between text and image watermarks
+        ttk.Scale(
+            image_rotation_frame, from_=0, to=360, orient=tk.HORIZONTAL,
+            variable=self.rotation_angle_var, command=self._on_rotation_change
+        ).pack(side=tk.LEFT, fill=tk.X, expand=True)
+
+        image_rotation_value_label = ttk.Label(image_rotation_frame, text="0°", width=5)
+        image_rotation_value_label.pack(side=tk.LEFT, padx=(5, 0))
+        self.image_rotation_value_label = image_rotation_value_label
         image_row += 1
 
         # === OUTPUT SETTINGS ===
@@ -814,6 +928,9 @@ class MainWindow:
         item_frame = ttk.Frame(self.image_list_frame, relief=tk.RAISED, borderwidth=1)
         item_frame.pack(fill=tk.X, padx=5, pady=2)
 
+        # Store index for this item
+        item_index = len(self.image_widgets)
+
         # Create thumbnail
         thumbnail = self._create_thumbnail(image_file.path)
         if thumbnail:
@@ -837,6 +954,13 @@ class MainWindow:
         date_label = ttk.Label(text_frame, text=date_text, font=('', 8), foreground='gray')
         date_label.pack(anchor=tk.W)
 
+        # Make item clickable to show preview
+        item_frame.bind('<Button-1>', lambda e, idx=item_index: self._show_preview(idx))
+        if thumbnail:
+            thumb_label.bind('<Button-1>', lambda e, idx=item_index: self._show_preview(idx))
+        name_label.bind('<Button-1>', lambda e, idx=item_index: self._show_preview(idx))
+        date_label.bind('<Button-1>', lambda e, idx=item_index: self._show_preview(idx))
+
         self.image_widgets.append(item_frame)
 
     def _load_images(self, paths: List[Path]):
@@ -857,6 +981,10 @@ class MainWindow:
 
         self._update_status()
 
+        # Auto-select first image for preview
+        if self.image_files and self.current_preview_index is None:
+            self._show_preview(0)
+
     def _clear_list(self):
         """Clear image list."""
         self.image_files.clear()
@@ -866,6 +994,12 @@ class MainWindow:
         for widget in self.image_widgets:
             widget.destroy()
         self.image_widgets.clear()
+
+        # Clear preview
+        self.current_preview_index = None
+        self.preview_image = None
+        self.preview_photo = None
+        self.preview_canvas.delete("all")
 
         self._update_status()
 
@@ -934,6 +1068,35 @@ class MainWindow:
             else:
                 self.watermark_text_entry.config(state='normal')
 
+        # Update preview
+        self._update_preview()
+
+    def _set_position(self, position: str):
+        """Set text watermark position and update preview."""
+        self.position_var.set(position)
+        # Clear custom position when using preset
+        if position != "custom":
+            self.custom_position_x = None
+            self.custom_position_y = None
+        self._update_preview()
+
+    def _set_image_position(self, position: str):
+        """Set image watermark position and update preview."""
+        self.image_position_var.set(position)
+        # Clear custom position when using preset
+        if position != "custom":
+            self.custom_position_x = None
+            self.custom_position_y = None
+        self._update_preview()
+
+    def _on_rotation_change(self, value):
+        """Update rotation label and preview when slider changes."""
+        angle = int(float(value))
+        self.rotation_value_label.config(text=f"{angle}°")
+        if hasattr(self, 'image_rotation_value_label'):
+            self.image_rotation_value_label.config(text=f"{angle}°")
+        self._update_preview()
+
     def _update_color_preview(self, *args):
         """Update color preview box."""
         color = self.font_color_var.get()
@@ -968,14 +1131,17 @@ class MainWindow:
     def _on_opacity_change(self, value):
         """Update opacity label when slider changes."""
         self.font_opacity_value_label.config(text=f"{int(float(value))}%")
+        self._update_preview()
 
     def _on_image_scale_change(self, value):
         """Update image scale label when slider changes."""
         self.watermark_image_scale_label.config(text=f"{int(float(value) * 100)}%")
+        self._update_preview()
 
     def _on_image_opacity_change(self, value):
         """Update image opacity label when slider changes."""
         self.watermark_image_opacity_label.config(text=f"{int(float(value))}%")
+        self._update_preview()
 
     def _select_watermark_image(self):
         """Select watermark image file."""
@@ -988,6 +1154,7 @@ class MainWindow:
         )
         if file_path:
             self.watermark_image_path_var.set(file_path)
+            self._update_preview()
 
     def _check_font_compatibility(self, text: str, font_family: str, font_size: int,
                                    font_bold: bool, font_italic: bool) -> tuple[bool, list]:
@@ -1164,6 +1331,264 @@ class MainWindow:
 
         return paths
 
+    def _show_preview(self, index: int):
+        """Show preview of the selected image."""
+        if 0 <= index < len(self.image_files):
+            self.current_preview_index = index
+            # Use immediate update for image switching (no debounce)
+            self._update_preview_now()
+
+            # Highlight selected item
+            for i, widget in enumerate(self.image_widgets):
+                if i == index:
+                    widget.config(relief=tk.SUNKEN, borderwidth=2)
+                else:
+                    widget.config(relief=tk.RAISED, borderwidth=1)
+
+    def _update_preview(self):
+        """Schedule a preview update with debouncing."""
+        # Cancel any pending update
+        if self.preview_update_id:
+            self.root.after_cancel(self.preview_update_id)
+
+        # Schedule new update after a short delay (100ms debounce)
+        self.preview_update_id = self.root.after(100, self._update_preview_now)
+
+    def _update_preview_now(self):
+        """Update preview immediately with current watermark settings."""
+        self.preview_update_id = None
+
+        if self.current_preview_index is None or not self.image_files:
+            return
+
+        try:
+            img_file = self.image_files[self.current_preview_index]
+
+            # Load original image at full resolution
+            image = Image.open(img_file.path).convert("RGBA")
+
+            # Store original dimensions for position calculations
+            self.original_width = image.width
+            self.original_height = image.height
+
+            # For large images, create a preview-sized version first for faster processing
+            max_preview_dimension = 1500  # Process at max 1500px for preview
+            if image.width > max_preview_dimension or image.height > max_preview_dimension:
+                # Calculate scale factor
+                scale = min(max_preview_dimension / image.width, max_preview_dimension / image.height)
+                preview_work_size = (int(image.width * scale), int(image.height * scale))
+                image_for_watermark = image.resize(preview_work_size, Image.Resampling.LANCZOS)
+
+                # Scale font size proportionally for this working size
+                temp_font_scale = scale
+            else:
+                image_for_watermark = image
+                temp_font_scale = 1.0
+
+            # Store the scale factor for font adjustment
+            self._temp_font_scale = temp_font_scale
+
+            # Generate watermark at working resolution
+            watermarked = self._generate_preview_with_watermark(image_for_watermark)
+
+            # Now scale the watermarked result for display
+            preview_width, preview_height = 500, 350
+            img_ratio = watermarked.width / watermarked.height
+            canvas_ratio = preview_width / preview_height
+
+            if img_ratio > canvas_ratio:
+                # Image is wider
+                new_width = preview_width
+                new_height = int(preview_width / img_ratio)
+            else:
+                # Image is taller
+                new_height = preview_height
+                new_width = int(preview_height * img_ratio)
+
+            # Store scale for display (not for watermark calculations)
+            self.preview_scale = new_width / watermarked.width
+
+            # Resize watermarked image for display
+            display_image = watermarked.resize((new_width, new_height), Image.Resampling.LANCZOS)
+
+            # Convert to PhotoImage
+            self.preview_photo = ImageTk.PhotoImage(display_image)
+
+            # Display on canvas
+            self.preview_canvas.delete("all")
+            x = (preview_width - new_width) // 2
+            y = (preview_height - new_height) // 2
+            self.preview_canvas.create_image(x, y, anchor=tk.NW, image=self.preview_photo)
+
+        except Exception as e:
+            print(f"Error updating preview: {e}")
+
+    def _generate_preview_with_watermark(self, image: Image.Image) -> Image.Image:
+        """Generate watermarked preview image."""
+        try:
+            # Build temporary config for preview
+            config = self._get_preview_config(image.size)
+            if not config:
+                return image
+
+            processor = WatermarkProcessor(config)
+
+            # Determine watermark text based on type
+            if config.watermark_type == WatermarkType.EXIF_DATE:
+                img_file = self.image_files[self.current_preview_index]
+                watermark_text = img_file.exif_date if img_file.exif_date else "No Date"
+            elif config.watermark_type == WatermarkType.TEXT:
+                watermark_text = config.watermark_text
+            else:  # IMAGE
+                watermark_text = ""
+
+            # Apply watermark based on type
+            if config.watermark_type == WatermarkType.IMAGE:
+                watermarked_image = processor._add_image_watermark(image)
+            else:  # TEXT or EXIF_DATE
+                watermarked_image = processor._add_text_watermark(image, watermark_text)
+
+            return watermarked_image
+
+        except Exception as e:
+            print(f"Error generating watermarked preview: {e}")
+            return image
+
+    def _get_preview_config(self, image_size: tuple) -> Optional[ExportConfig]:
+        """Build export config for preview (using actual full-resolution settings)."""
+        try:
+            # Map string values to enums
+            watermark_type_map = {
+                "text": WatermarkType.TEXT,
+                "image": WatermarkType.IMAGE,
+                "exif_date": WatermarkType.EXIF_DATE
+            }
+            watermark_type = watermark_type_map[self.watermark_type_var.get()]
+
+            # Get position based on watermark type
+            if watermark_type == WatermarkType.IMAGE:
+                position = WatermarkPosition(self.image_position_var.get())
+            else:
+                position = WatermarkPosition(self.position_var.get())
+
+            # Get watermark image path if applicable
+            watermark_image_path = None
+            if watermark_type == WatermarkType.IMAGE and self.watermark_image_path_var.get():
+                watermark_image_path = Path(self.watermark_image_path_var.get())
+
+            # Get custom position if set
+            custom_x = getattr(self, 'custom_position_x', None)
+            custom_y = getattr(self, 'custom_position_y', None)
+
+            # Apply font scale if processing at reduced resolution for preview
+            font_scale = getattr(self, '_temp_font_scale', 1.0)
+
+            # Create config with scaled settings for preview performance
+            return ExportConfig(
+                output_dir=Path("."),
+                naming_rule=NamingRule.ADD_SUFFIX,
+                custom_text="_watermarked",
+                output_format=OutputFormat.PNG,
+                # Watermark type
+                watermark_type=watermark_type,
+                # Text watermark settings (scaled for working size)
+                watermark_text=self.watermark_text_var.get(),
+                font_family=self.font_family_var.get(),
+                font_size=int(self.font_size_var.get() * font_scale),
+                font_bold=self.font_bold_var.get(),
+                font_italic=self.font_italic_var.get(),
+                font_color=self.font_color_var.get(),
+                font_opacity=self.font_opacity_var.get(),
+                text_shadow=self.text_shadow_var.get(),
+                text_stroke=self.text_stroke_var.get(),
+                stroke_width=max(1, int(self.stroke_width_var.get() * font_scale)),
+                position=position,
+                # Image watermark settings
+                watermark_image_path=watermark_image_path,
+                watermark_image_scale=self.watermark_image_scale_var.get() * font_scale,
+                watermark_image_opacity=self.watermark_image_opacity_var.get(),
+                # Rotation
+                rotation_angle=self.rotation_angle_var.get(),
+                # Custom position
+                custom_position_x=custom_x,
+                custom_position_y=custom_y
+            )
+
+        except Exception as e:
+            print(f"Error building preview config: {e}")
+            return None
+
+    def _on_preview_click(self, event):
+        """Handle mouse click on preview canvas."""
+        if self.current_preview_index is None:
+            return
+
+        self.dragging_watermark = True
+        self.drag_start_x = event.x
+        self.drag_start_y = event.y
+
+    def _on_preview_drag(self, event):
+        """Handle mouse drag on preview canvas."""
+        if not self.dragging_watermark or self.current_preview_index is None:
+            return
+
+        # Don't update preview during drag, just store the position
+        # Preview will be updated on release
+        pass
+
+    def _on_preview_release(self, event):
+        """Handle mouse release on preview canvas."""
+        if not self.dragging_watermark or self.current_preview_index is None:
+            return
+
+        self.dragging_watermark = False
+
+        # Calculate position relative to the displayed image
+        canvas_width = self.preview_canvas.winfo_width()
+        canvas_height = self.preview_canvas.winfo_height()
+
+        # Get the actual displayed image dimensions (considering aspect ratio)
+        preview_width, preview_height = 500, 350
+        if not hasattr(self, 'original_width'):
+            return
+
+        img_ratio = self.original_width / self.original_height
+        canvas_ratio = preview_width / preview_height
+
+        if img_ratio > canvas_ratio:
+            display_width = preview_width
+            display_height = int(preview_width / img_ratio)
+        else:
+            display_height = preview_height
+            display_width = int(preview_height * img_ratio)
+
+        # Calculate offset of displayed image within canvas
+        offset_x = (preview_width - display_width) // 2
+        offset_y = (preview_height - display_height) // 2
+
+        # Convert click position to position within displayed image
+        img_x = event.x - offset_x
+        img_y = event.y - offset_y
+
+        # Clamp to image bounds
+        img_x = max(0, min(display_width, img_x))
+        img_y = max(0, min(display_height, img_y))
+
+        # Convert to percentage of original image size (0.0 to 1.0)
+        # This represents where the TOP-LEFT corner of the watermark should be
+        self.custom_position_x = img_x / display_width
+        self.custom_position_y = img_y / display_height
+
+        # Update position based on watermark type
+        watermark_type = self.watermark_type_var.get()
+        if watermark_type == "image":
+            self.image_position_var.set("custom")
+        else:
+            self.position_var.set("custom")
+
+        # Update preview immediately for drag (no debounce)
+        self._update_preview_now()
+
     def _get_export_config(self) -> Optional[ExportConfig]:
         """Build export configuration from UI."""
         output_dir = self.output_dir_var.get()
@@ -1212,6 +1637,10 @@ class MainWindow:
         if watermark_type == WatermarkType.IMAGE and self.watermark_image_path_var.get():
             watermark_image_path = Path(self.watermark_image_path_var.get())
 
+        # Get custom position if set
+        custom_x = getattr(self, 'custom_position_x', None)
+        custom_y = getattr(self, 'custom_position_y', None)
+
         return ExportConfig(
             output_dir=output_path,
             naming_rule=naming_rule,
@@ -1239,7 +1668,12 @@ class MainWindow:
             jpeg_quality=self.jpeg_quality_var.get(),
             # Image resize options
             resize_mode=resize_mode,
-            resize_value=resize_value
+            resize_value=resize_value,
+            # Rotation
+            rotation_angle=self.rotation_angle_var.get(),
+            # Custom position
+            custom_position_x=custom_x,
+            custom_position_y=custom_y
         )
 
     def _process_images(self):

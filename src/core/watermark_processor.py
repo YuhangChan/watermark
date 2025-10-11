@@ -138,24 +138,64 @@ class WatermarkProcessor:
             self.config.font_opacity
         )
 
-        # Draw shadow if enabled
-        if self.config.text_shadow:
-            shadow_offset = 2
-            shadow_color = (0, 0, 0, int(255 * self.config.font_opacity / 100 * 0.5))
-            shadow_pos = (text_position[0] + shadow_offset, text_position[1] + shadow_offset)
-            draw.text(shadow_pos, text, font=self.font, fill=shadow_color)
+        # If rotation is needed, create a separate layer for text
+        if self.config.rotation_angle != 0:
+            # Create a larger temporary image to hold rotated text
+            max_dim = int(max(text_width, text_height) * 2)
+            temp_layer = Image.new("RGBA", (max_dim, max_dim), (255, 255, 255, 0))
+            temp_draw = ImageDraw.Draw(temp_layer)
 
-        # Draw stroke if enabled
-        if self.config.text_stroke:
-            stroke_color = (0, 0, 0, int(255 * self.config.font_opacity / 100))
-            for adj_x in range(-self.config.stroke_width, self.config.stroke_width + 1):
-                for adj_y in range(-self.config.stroke_width, self.config.stroke_width + 1):
-                    if adj_x != 0 or adj_y != 0:
-                        stroke_pos = (text_position[0] + adj_x, text_position[1] + adj_y)
-                        draw.text(stroke_pos, text, font=self.font, fill=stroke_color)
+            # Center position for temporary layer
+            temp_x = (max_dim - text_width) // 2
+            temp_y = (max_dim - text_height) // 2
 
-        # Draw main text
-        draw.text(text_position, text, font=self.font, fill=text_color)
+            # Draw shadow if enabled
+            if self.config.text_shadow:
+                shadow_offset = 2
+                shadow_color = (0, 0, 0, int(255 * self.config.font_opacity / 100 * 0.5))
+                shadow_pos = (temp_x + shadow_offset, temp_y + shadow_offset)
+                temp_draw.text(shadow_pos, text, font=self.font, fill=shadow_color)
+
+            # Draw stroke if enabled
+            if self.config.text_stroke:
+                stroke_color = (0, 0, 0, int(255 * self.config.font_opacity / 100))
+                for adj_x in range(-self.config.stroke_width, self.config.stroke_width + 1):
+                    for adj_y in range(-self.config.stroke_width, self.config.stroke_width + 1):
+                        if adj_x != 0 or adj_y != 0:
+                            stroke_pos = (temp_x + adj_x, temp_y + adj_y)
+                            temp_draw.text(stroke_pos, text, font=self.font, fill=stroke_color)
+
+            # Draw main text
+            temp_draw.text((temp_x, temp_y), text, font=self.font, fill=text_color)
+
+            # Rotate the temporary layer
+            rotated = temp_layer.rotate(-self.config.rotation_angle, expand=True, resample=Image.BICUBIC)
+
+            # Calculate paste position on main layer
+            paste_x = int(text_position[0] - (rotated.width - text_width) / 2)
+            paste_y = int(text_position[1] - (rotated.height - text_height) / 2)
+
+            # Paste rotated text onto main layer
+            txt_layer.paste(rotated, (paste_x, paste_y), rotated)
+        else:
+            # Draw shadow if enabled
+            if self.config.text_shadow:
+                shadow_offset = 2
+                shadow_color = (0, 0, 0, int(255 * self.config.font_opacity / 100 * 0.5))
+                shadow_pos = (text_position[0] + shadow_offset, text_position[1] + shadow_offset)
+                draw.text(shadow_pos, text, font=self.font, fill=shadow_color)
+
+            # Draw stroke if enabled
+            if self.config.text_stroke:
+                stroke_color = (0, 0, 0, int(255 * self.config.font_opacity / 100))
+                for adj_x in range(-self.config.stroke_width, self.config.stroke_width + 1):
+                    for adj_y in range(-self.config.stroke_width, self.config.stroke_width + 1):
+                        if adj_x != 0 or adj_y != 0:
+                            stroke_pos = (text_position[0] + adj_x, text_position[1] + adj_y)
+                            draw.text(stroke_pos, text, font=self.font, fill=stroke_color)
+
+            # Draw main text
+            draw.text(text_position, text, font=self.font, fill=text_color)
 
         # Composite layers
         return Image.alpha_composite(image, txt_layer)
@@ -176,6 +216,10 @@ class WatermarkProcessor:
                     int(watermark.height * self.config.watermark_image_scale)
                 )
                 watermark = watermark.resize(new_size, Image.Resampling.LANCZOS)
+
+            # Rotate watermark if needed
+            if self.config.rotation_angle != 0:
+                watermark = watermark.rotate(-self.config.rotation_angle, expand=True, resample=Image.BICUBIC)
 
             # Apply opacity
             if self.config.watermark_image_opacity < 100:
@@ -263,13 +307,26 @@ class WatermarkProcessor:
         text_height: int
     ) -> tuple[float, float]:
         """Calculate watermark position based on configuration."""
+        # Check if custom position is set
+        if (self.config.position == WatermarkPosition.CUSTOM and
+            self.config.custom_position_x is not None and
+            self.config.custom_position_y is not None):
+            # Convert percentage to pixel position
+            x = self.config.custom_position_x * img_width
+            y = self.config.custom_position_y * img_height
+            return (x, y)
+
         margin = 10
         position_map = {
             WatermarkPosition.TOP_LEFT: (margin, margin),
+            WatermarkPosition.TOP_CENTER: ((img_width - text_width) / 2, margin),
             WatermarkPosition.TOP_RIGHT: (img_width - text_width - margin, margin),
+            WatermarkPosition.MIDDLE_LEFT: (margin, (img_height - text_height) / 2),
+            WatermarkPosition.CENTER: ((img_width - text_width) / 2, (img_height - text_height) / 2),
+            WatermarkPosition.MIDDLE_RIGHT: (img_width - text_width - margin, (img_height - text_height) / 2),
             WatermarkPosition.BOTTOM_LEFT: (margin, img_height - text_height - margin),
-            WatermarkPosition.BOTTOM_RIGHT: (img_width - text_width - margin, img_height - text_height - margin),
-            WatermarkPosition.CENTER: ((img_width - text_width) / 2, (img_height - text_height) / 2)
+            WatermarkPosition.BOTTOM_CENTER: ((img_width - text_width) / 2, img_height - text_height - margin),
+            WatermarkPosition.BOTTOM_RIGHT: (img_width - text_width - margin, img_height - text_height - margin)
         }
         return position_map.get(self.config.position, position_map[WatermarkPosition.BOTTOM_RIGHT])
 
