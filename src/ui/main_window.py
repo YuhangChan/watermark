@@ -6,7 +6,7 @@ from typing import List, Optional, Dict, Any
 from PIL import Image, ImageTk
 
 from ..models.image_file import ImageFile
-from ..models.export_config import ExportConfig, NamingRule, OutputFormat, WatermarkPosition, ResizeMode
+from ..models.export_config import ExportConfig, NamingRule, OutputFormat, WatermarkPosition, ResizeMode, WatermarkType
 from ..core.exif_handler import get_exif_date
 from ..core.watermark_processor import WatermarkProcessor
 from ..utils.file_manager import FileManager
@@ -82,9 +82,26 @@ class MainWindow:
         }
 
         return {
+            # Watermark type
+            "watermark_type": self.watermark_type_var.get(),
+            # Text watermark settings
+            "watermark_text": self.watermark_text_var.get(),
+            "font_family": self.font_family_var.get(),
             "font_size": self.font_size_var.get(),
+            "font_bold": self.font_bold_var.get(),
+            "font_italic": self.font_italic_var.get(),
             "font_color": self.font_color_var.get(),
+            "font_opacity": self.font_opacity_var.get(),
+            "text_shadow": self.text_shadow_var.get(),
+            "text_stroke": self.text_stroke_var.get(),
+            "stroke_width": self.stroke_width_var.get(),
             "position": self.position_var.get(),
+            # Image watermark settings
+            "watermark_image_path": self.watermark_image_path_var.get(),
+            "watermark_image_scale": self.watermark_image_scale_var.get(),
+            "watermark_image_opacity": self.watermark_image_opacity_var.get(),
+            "image_position": self.image_position_var.get(),
+            # Output settings
             "output_format": self.output_format_var.get(),
             "jpeg_quality": self.jpeg_quality_var.get(),
             "resize_mode": resize_mode_map[self.resize_mode_var.get()],
@@ -105,12 +122,38 @@ class MainWindow:
         }
 
         # Apply all configuration values
+        if "watermark_type" in config_dict:
+            self.watermark_type_var.set(config_dict["watermark_type"])
+        if "watermark_text" in config_dict:
+            self.watermark_text_var.set(config_dict["watermark_text"])
+        if "font_family" in config_dict:
+            self.font_family_var.set(config_dict["font_family"])
         if "font_size" in config_dict:
             self.font_size_var.set(config_dict["font_size"])
+        if "font_bold" in config_dict:
+            self.font_bold_var.set(config_dict["font_bold"])
+        if "font_italic" in config_dict:
+            self.font_italic_var.set(config_dict["font_italic"])
         if "font_color" in config_dict:
             self.font_color_var.set(config_dict["font_color"])
+        if "font_opacity" in config_dict:
+            self.font_opacity_var.set(config_dict["font_opacity"])
+        if "text_shadow" in config_dict:
+            self.text_shadow_var.set(config_dict["text_shadow"])
+        if "text_stroke" in config_dict:
+            self.text_stroke_var.set(config_dict["text_stroke"])
+        if "stroke_width" in config_dict:
+            self.stroke_width_var.set(config_dict["stroke_width"])
         if "position" in config_dict:
             self.position_var.set(config_dict["position"])
+        if "watermark_image_path" in config_dict:
+            self.watermark_image_path_var.set(config_dict["watermark_image_path"])
+        if "watermark_image_scale" in config_dict:
+            self.watermark_image_scale_var.set(config_dict["watermark_image_scale"])
+        if "watermark_image_opacity" in config_dict:
+            self.watermark_image_opacity_var.set(config_dict["watermark_image_opacity"])
+        if "image_position" in config_dict:
+            self.image_position_var.set(config_dict["image_position"])
         if "output_format" in config_dict:
             self.output_format_var.set(config_dict["output_format"])
         if "jpeg_quality" in config_dict:
@@ -242,6 +285,7 @@ class MainWindow:
         btn_frame.pack(pady=10)
 
         def delete_selected():
+            nonlocal templates
             selection = template_listbox.curselection()
             if not selection:
                 messagebox.showwarning("警告", "请选择一个模板")
@@ -255,7 +299,6 @@ class MainWindow:
             if messagebox.askyesno("确认", f"确定要删除模板 '{template_name}' 吗?"):
                 if self.template_manager.delete_template(template_name):
                     messagebox.showinfo("成功", "模板已删除")
-                    nonlocal templates
                     templates = refresh_list()
                 else:
                     messagebox.showerror("错误", "删除模板失败")
@@ -388,39 +431,216 @@ class MainWindow:
         settings_frame = ttk.LabelFrame(parent, text="水印设置", padding="10")
         settings_frame.grid(row=0, column=1, sticky=(tk.W, tk.E, tk.N, tk.S))
 
+        # Create a canvas with scrollbar for settings
+        canvas = tk.Canvas(settings_frame, highlightthickness=0)
+        scrollbar = ttk.Scrollbar(settings_frame, orient="vertical", command=canvas.yview)
+        scrollable_frame = ttk.Frame(canvas)
+
+        scrollable_frame.bind(
+            "<Configure>",
+            lambda e: canvas.configure(scrollregion=canvas.bbox("all"))
+        )
+
+        canvas.create_window((0, 0), window=scrollable_frame, anchor="nw")
+        canvas.configure(yscrollcommand=scrollbar.set)
+
+        canvas.pack(side="left", fill="both", expand=True)
+        scrollbar.pack(side="right", fill="y")
+
+        # Use scrollable_frame as the parent for all settings
         row = 0
 
+        # Watermark Type Selection
+        ttk.Label(scrollable_frame, text="水印类型:", font=('', 10, 'bold')).grid(
+            row=row, column=0, sticky=tk.W, pady=5)
+        self.watermark_type_var = tk.StringVar(value="exif_date")
+        type_frame = ttk.Frame(scrollable_frame)
+        type_frame.grid(row=row, column=1, sticky=tk.W, pady=5, columnspan=2)
+        ttk.Radiobutton(type_frame, text="EXIF日期", variable=self.watermark_type_var,
+                       value="exif_date", command=self._on_watermark_type_change).pack(anchor=tk.W)
+        ttk.Radiobutton(type_frame, text="文本水印", variable=self.watermark_type_var,
+                       value="text", command=self._on_watermark_type_change).pack(anchor=tk.W)
+        ttk.Radiobutton(type_frame, text="图片水印", variable=self.watermark_type_var,
+                       value="image", command=self._on_watermark_type_change).pack(anchor=tk.W)
+        row += 1
+
+        ttk.Separator(scrollable_frame, orient=tk.HORIZONTAL).grid(
+            row=row, column=0, columnspan=2, sticky=(tk.W, tk.E), pady=10)
+        row += 1
+
+        # === TEXT WATERMARK SETTINGS ===
+        self.text_settings_frame = ttk.LabelFrame(scrollable_frame, text="文本水印设置", padding="5")
+        self.text_settings_frame.grid(row=row, column=0, columnspan=2, sticky=(tk.W, tk.E), pady=5)
+        row += 1
+
+        text_row = 0
+
+        # Custom text input (only for text watermark)
+        ttk.Label(self.text_settings_frame, text="水印文本:").grid(
+            row=text_row, column=0, sticky=tk.W, pady=5)
+        self.watermark_text_var = tk.StringVar(value="Watermark")
+        self.watermark_text_entry = ttk.Entry(
+            self.text_settings_frame, textvariable=self.watermark_text_var, width=15)
+        self.watermark_text_entry.grid(row=text_row, column=1, sticky=tk.W, pady=5)
+        text_row += 1
+
+        # Font family
+        ttk.Label(self.text_settings_frame, text="字体:").grid(row=text_row, column=0, sticky=tk.W, pady=5)
+        self.font_family_var = tk.StringVar(value="Arial")
+        font_combo = ttk.Combobox(self.text_settings_frame, textvariable=self.font_family_var, width=13)
+        font_combo['values'] = ('Arial', 'Times New Roman', 'Courier New', 'Comic Sans MS',
+                                'Verdana', 'Georgia', 'Calibri')
+        font_combo.grid(row=text_row, column=1, sticky=tk.W, pady=5)
+        text_row += 1
+
         # Font size
-        ttk.Label(settings_frame, text="字体大小:").grid(row=row, column=0, sticky=tk.W, pady=5)
+        ttk.Label(self.text_settings_frame, text="字体大小:").grid(row=text_row, column=0, sticky=tk.W, pady=5)
         self.font_size_var = tk.IntVar(value=36)
-        ttk.Spinbox(settings_frame, from_=10, to=200, textvariable=self.font_size_var, width=15).grid(
-            row=row, column=1, sticky=tk.W, pady=5)
-        row += 1
+        ttk.Spinbox(self.text_settings_frame, from_=10, to=200, textvariable=self.font_size_var, width=15).grid(
+            row=text_row, column=1, sticky=tk.W, pady=5)
+        text_row += 1
 
-        # Font color
-        ttk.Label(settings_frame, text="字体颜色:").grid(row=row, column=0, sticky=tk.W, pady=5)
+        # Font style (Bold & Italic)
+        ttk.Label(self.text_settings_frame, text="字体样式:").grid(row=text_row, column=0, sticky=tk.W, pady=5)
+        style_frame = ttk.Frame(self.text_settings_frame)
+        style_frame.grid(row=text_row, column=1, sticky=tk.W, pady=5)
+        self.font_bold_var = tk.BooleanVar(value=False)
+        self.font_italic_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(style_frame, text="粗体", variable=self.font_bold_var).pack(side=tk.LEFT)
+        ttk.Checkbutton(style_frame, text="斜体", variable=self.font_italic_var).pack(side=tk.LEFT)
+        text_row += 1
+
+        # Font color with color picker button
+        ttk.Label(self.text_settings_frame, text="字体颜色:").grid(row=text_row, column=0, sticky=tk.W, pady=5)
+        color_frame = ttk.Frame(self.text_settings_frame)
+        color_frame.grid(row=text_row, column=1, sticky=tk.W, pady=5)
+
         self.font_color_var = tk.StringVar(value="white")
-        color_combo = ttk.Combobox(settings_frame, textvariable=self.font_color_var, width=13)
-        color_combo['values'] = ('white', 'black', 'red', 'blue', 'green', 'yellow')
-        color_combo.grid(row=row, column=1, sticky=tk.W, pady=5)
-        row += 1
+        self.color_combo = ttk.Combobox(color_frame, textvariable=self.font_color_var, width=10)
+        self.color_combo['values'] = ('white', 'black', 'red', 'blue', 'green', 'yellow', 'cyan', 'magenta')
+        self.color_combo.pack(side=tk.LEFT, padx=(0, 5))
 
-        # Position
-        ttk.Label(settings_frame, text="水印位置:").grid(row=row, column=0, sticky=tk.W, pady=5)
+        # Color preview box
+        self.color_preview = tk.Canvas(color_frame, width=20, height=20, bg='white', relief=tk.SUNKEN)
+        self.color_preview.pack(side=tk.LEFT, padx=(0, 5))
+        self.font_color_var.trace_add('write', self._update_color_preview)
+
+        ttk.Button(color_frame, text="调色板", command=self._choose_color, width=8).pack(side=tk.LEFT)
+        text_row += 1
+
+        # Font opacity
+        ttk.Label(self.text_settings_frame, text="透明度:").grid(row=text_row, column=0, sticky=tk.W, pady=5)
+        opacity_frame = ttk.Frame(self.text_settings_frame)
+        opacity_frame.grid(row=text_row, column=1, sticky=(tk.W, tk.E), pady=5)
+
+        self.font_opacity_var = tk.IntVar(value=100)
+        self.font_opacity_slider = ttk.Scale(
+            opacity_frame, from_=0, to=100, orient=tk.HORIZONTAL,
+            variable=self.font_opacity_var, command=self._on_opacity_change
+        )
+        self.font_opacity_slider.pack(side=tk.LEFT, fill=tk.X, expand=True)
+
+        self.font_opacity_value_label = ttk.Label(opacity_frame, text="100%", width=5)
+        self.font_opacity_value_label.pack(side=tk.LEFT, padx=(5, 0))
+        text_row += 1
+
+        # Text shadow
+        self.text_shadow_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(self.text_settings_frame, text="添加阴影效果",
+                       variable=self.text_shadow_var).grid(
+            row=text_row, column=0, columnspan=2, sticky=tk.W, pady=5)
+        text_row += 1
+
+        # Text stroke
+        self.text_stroke_var = tk.BooleanVar(value=False)
+        stroke_frame = ttk.Frame(self.text_settings_frame)
+        stroke_frame.grid(row=text_row, column=0, columnspan=2, sticky=tk.W, pady=5)
+        ttk.Checkbutton(stroke_frame, text="添加描边效果  宽度:",
+                       variable=self.text_stroke_var).pack(side=tk.LEFT)
+        self.stroke_width_var = tk.IntVar(value=2)
+        ttk.Spinbox(stroke_frame, from_=1, to=10, textvariable=self.stroke_width_var, width=5).pack(side=tk.LEFT)
+        text_row += 1
+
+        # Position (common for both text and image)
+        ttk.Label(self.text_settings_frame, text="水印位置:").grid(row=text_row, column=0, sticky=tk.W, pady=5)
         self.position_var = tk.StringVar(value="bottom-right")
-        position_combo = ttk.Combobox(settings_frame, textvariable=self.position_var, width=13)
+        position_combo = ttk.Combobox(self.text_settings_frame, textvariable=self.position_var, width=13)
         position_combo['values'] = ('top-left', 'top-right', 'bottom-left', 'bottom-right', 'center')
-        position_combo.grid(row=row, column=1, sticky=tk.W, pady=5)
+        position_combo.grid(row=text_row, column=1, sticky=tk.W, pady=5)
+        text_row += 1
+
+        # === IMAGE WATERMARK SETTINGS ===
+        self.image_settings_frame = ttk.LabelFrame(scrollable_frame, text="图片水印设置", padding="5")
+        self.image_settings_frame.grid(row=row, column=0, columnspan=2, sticky=(tk.W, tk.E), pady=5)
+        self.image_settings_frame.grid_remove()  # Hidden by default
         row += 1
 
-        ttk.Separator(settings_frame, orient=tk.HORIZONTAL).grid(
+        image_row = 0
+
+        # Watermark image selection
+        ttk.Label(self.image_settings_frame, text="水印图片:").grid(
+            row=image_row, column=0, sticky=tk.W, pady=5)
+        image_select_frame = ttk.Frame(self.image_settings_frame)
+        image_select_frame.grid(row=image_row, column=1, sticky=(tk.W, tk.E), pady=5)
+
+        self.watermark_image_path_var = tk.StringVar(value="")
+        self.watermark_image_entry = ttk.Entry(
+            image_select_frame, textvariable=self.watermark_image_path_var, width=12, state='readonly')
+        self.watermark_image_entry.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        ttk.Button(image_select_frame, text="选择", command=self._select_watermark_image, width=6).pack(
+            side=tk.LEFT, padx=(5, 0))
+        image_row += 1
+
+        # Watermark image scale
+        ttk.Label(self.image_settings_frame, text="缩放比例:").grid(
+            row=image_row, column=0, sticky=tk.W, pady=5)
+        scale_frame = ttk.Frame(self.image_settings_frame)
+        scale_frame.grid(row=image_row, column=1, sticky=(tk.W, tk.E), pady=5)
+
+        self.watermark_image_scale_var = tk.DoubleVar(value=1.0)
+        ttk.Scale(
+            scale_frame, from_=0.1, to=3.0, orient=tk.HORIZONTAL,
+            variable=self.watermark_image_scale_var, command=self._on_image_scale_change
+        ).pack(side=tk.LEFT, fill=tk.X, expand=True)
+
+        self.watermark_image_scale_label = ttk.Label(scale_frame, text="100%", width=5)
+        self.watermark_image_scale_label.pack(side=tk.LEFT, padx=(5, 0))
+        image_row += 1
+
+        # Watermark image opacity
+        ttk.Label(self.image_settings_frame, text="透明度:").grid(
+            row=image_row, column=0, sticky=tk.W, pady=5)
+        image_opacity_frame = ttk.Frame(self.image_settings_frame)
+        image_opacity_frame.grid(row=image_row, column=1, sticky=(tk.W, tk.E), pady=5)
+
+        self.watermark_image_opacity_var = tk.IntVar(value=100)
+        ttk.Scale(
+            image_opacity_frame, from_=0, to=100, orient=tk.HORIZONTAL,
+            variable=self.watermark_image_opacity_var, command=self._on_image_opacity_change
+        ).pack(side=tk.LEFT, fill=tk.X, expand=True)
+
+        self.watermark_image_opacity_label = ttk.Label(image_opacity_frame, text="100%", width=5)
+        self.watermark_image_opacity_label.pack(side=tk.LEFT, padx=(5, 0))
+        image_row += 1
+
+        # Position (same as text)
+        ttk.Label(self.image_settings_frame, text="水印位置:").grid(
+            row=image_row, column=0, sticky=tk.W, pady=5)
+        self.image_position_var = tk.StringVar(value="bottom-right")
+        image_position_combo = ttk.Combobox(self.image_settings_frame, textvariable=self.image_position_var, width=13)
+        image_position_combo['values'] = ('top-left', 'top-right', 'bottom-left', 'bottom-right', 'center')
+        image_position_combo.grid(row=image_row, column=1, sticky=tk.W, pady=5)
+        image_row += 1
+
+        # === OUTPUT SETTINGS ===
+        ttk.Separator(scrollable_frame, orient=tk.HORIZONTAL).grid(
             row=row, column=0, columnspan=2, sticky=(tk.W, tk.E), pady=10)
         row += 1
 
         # Output format
-        ttk.Label(settings_frame, text="输出格式:").grid(row=row, column=0, sticky=tk.W, pady=5)
+        ttk.Label(scrollable_frame, text="输出格式:").grid(row=row, column=0, sticky=tk.W, pady=5)
         self.output_format_var = tk.StringVar(value="JPEG")
-        format_frame = ttk.Frame(settings_frame)
+        format_frame = ttk.Frame(scrollable_frame)
         format_frame.grid(row=row, column=1, sticky=tk.W, pady=5)
         ttk.Radiobutton(format_frame, text="JPEG", variable=self.output_format_var,
                        value="JPEG").pack(side=tk.LEFT)
@@ -429,10 +649,10 @@ class MainWindow:
         row += 1
 
         # JPEG quality slider (only visible when JPEG is selected)
-        self.jpeg_quality_label = ttk.Label(settings_frame, text="JPEG质量:")
+        self.jpeg_quality_label = ttk.Label(scrollable_frame, text="JPEG质量:")
         self.jpeg_quality_label.grid(row=row, column=0, sticky=tk.W, pady=5)
 
-        quality_frame = ttk.Frame(settings_frame)
+        quality_frame = ttk.Frame(scrollable_frame)
         quality_frame.grid(row=row, column=1, sticky=(tk.W, tk.E), pady=5)
 
         self.jpeg_quality_var = tk.IntVar(value=95)
@@ -453,25 +673,25 @@ class MainWindow:
         # Bind output format change to show/hide quality slider
         self.output_format_var.trace_add('write', self._on_output_format_change)
 
-        ttk.Separator(settings_frame, orient=tk.HORIZONTAL).grid(
+        ttk.Separator(scrollable_frame, orient=tk.HORIZONTAL).grid(
             row=row, column=0, columnspan=2, sticky=(tk.W, tk.E), pady=10)
         row += 1
 
         # Image resize options
-        ttk.Label(settings_frame, text="图片缩放:").grid(row=row, column=0, sticky=tk.W, pady=5)
+        ttk.Label(scrollable_frame, text="图片缩放:").grid(row=row, column=0, sticky=tk.W, pady=5)
         self.resize_mode_var = tk.StringVar(value="不缩放")
-        resize_combo = ttk.Combobox(settings_frame, textvariable=self.resize_mode_var, width=13, state='readonly')
+        resize_combo = ttk.Combobox(scrollable_frame, textvariable=self.resize_mode_var, width=13, state='readonly')
         resize_combo['values'] = ('不缩放', '按宽度', '按高度', '按百分比')
         resize_combo.grid(row=row, column=1, sticky=tk.W, pady=5)
         row += 1
 
         # Resize value input (only visible when resize mode is not "none")
-        self.resize_value_label = ttk.Label(settings_frame, text="缩放值:")
+        self.resize_value_label = ttk.Label(scrollable_frame, text="缩放值:")
         self.resize_value_label.grid(row=row, column=0, sticky=tk.W, pady=5)
         self.resize_value_label.grid_remove()  # Hide by default
 
         self.resize_value_var = tk.IntVar(value=1920)
-        self.resize_value_entry = ttk.Entry(settings_frame, textvariable=self.resize_value_var, width=15)
+        self.resize_value_entry = ttk.Entry(scrollable_frame, textvariable=self.resize_value_var, width=15)
         self.resize_value_entry.grid(row=row, column=1, sticky=tk.W, pady=5)
         self.resize_value_entry.grid_remove()  # Hide by default
         row += 1
@@ -479,14 +699,14 @@ class MainWindow:
         # Bind resize mode change to show/hide value input
         self.resize_mode_var.trace_add('write', self._on_resize_mode_change)
 
-        ttk.Separator(settings_frame, orient=tk.HORIZONTAL).grid(
+        ttk.Separator(scrollable_frame, orient=tk.HORIZONTAL).grid(
             row=row, column=0, columnspan=2, sticky=(tk.W, tk.E), pady=10)
         row += 1
 
         # Naming rule
-        ttk.Label(settings_frame, text="文件命名:").grid(row=row, column=0, sticky=tk.W, pady=5)
+        ttk.Label(scrollable_frame, text="文件命名:").grid(row=row, column=0, sticky=tk.W, pady=5)
         self.naming_rule_var = tk.StringVar(value="add_suffix")
-        naming_frame = ttk.Frame(settings_frame)
+        naming_frame = ttk.Frame(scrollable_frame)
         naming_frame.grid(row=row, column=1, sticky=tk.W, pady=5, columnspan=2)
         ttk.Radiobutton(naming_frame, text="保留原名", variable=self.naming_rule_var,
                        value="keep_original").pack(anchor=tk.W)
@@ -497,16 +717,16 @@ class MainWindow:
         row += 1
 
         # Custom text
-        ttk.Label(settings_frame, text="自定义文本:").grid(row=row, column=0, sticky=tk.W, pady=5)
+        ttk.Label(scrollable_frame, text="自定义文本:").grid(row=row, column=0, sticky=tk.W, pady=5)
         self.custom_text_var = tk.StringVar(value="_watermarked")
-        ttk.Entry(settings_frame, textvariable=self.custom_text_var, width=15).grid(
+        ttk.Entry(scrollable_frame, textvariable=self.custom_text_var, width=15).grid(
             row=row, column=1, sticky=tk.W, pady=5)
         row += 1
 
         # Allow overwrite checkbox (only visible when keep_original is selected)
         self.allow_overwrite_var = tk.BooleanVar(value=False)
         self.allow_overwrite_checkbox = ttk.Checkbutton(
-            settings_frame,
+            scrollable_frame,
             text="允许覆盖原文件",
             variable=self.allow_overwrite_var
         )
@@ -517,18 +737,18 @@ class MainWindow:
         # Bind naming rule change to show/hide checkbox
         self.naming_rule_var.trace_add('write', self._on_naming_rule_change)
 
-        ttk.Separator(settings_frame, orient=tk.HORIZONTAL).grid(
+        ttk.Separator(scrollable_frame, orient=tk.HORIZONTAL).grid(
             row=row, column=0, columnspan=2, sticky=(tk.W, tk.E), pady=10)
         row += 1
 
         # Output directory
-        ttk.Label(settings_frame, text="输出目录:").grid(row=row, column=0, sticky=tk.W, pady=5)
+        ttk.Label(scrollable_frame, text="输出目录:").grid(row=row, column=0, sticky=tk.W, pady=5)
         self.output_dir_var = tk.StringVar(value="")
-        ttk.Entry(settings_frame, textvariable=self.output_dir_var, width=15).grid(
+        ttk.Entry(scrollable_frame, textvariable=self.output_dir_var, width=15).grid(
             row=row, column=1, sticky=(tk.W, tk.E), pady=5)
         row += 1
 
-        ttk.Button(settings_frame, text="选择输出目录", command=self._select_output_dir).grid(
+        ttk.Button(scrollable_frame, text="选择输出目录", command=self._select_output_dir).grid(
             row=row, column=0, columnspan=2, pady=10)
 
     def _setup_action_panel(self, parent):
@@ -698,6 +918,252 @@ class MainWindow:
             self.resize_value_label.grid_remove()
             self.resize_value_entry.grid_remove()
 
+    def _on_watermark_type_change(self):
+        """Show/hide watermark settings based on type."""
+        wm_type = self.watermark_type_var.get()
+        if wm_type == "image":
+            self.text_settings_frame.grid_remove()
+            self.image_settings_frame.grid()
+        else:  # text or exif_date
+            self.image_settings_frame.grid_remove()
+            self.text_settings_frame.grid()
+
+            # Disable text input for EXIF date mode
+            if wm_type == "exif_date":
+                self.watermark_text_entry.config(state='disabled')
+            else:
+                self.watermark_text_entry.config(state='normal')
+
+    def _update_color_preview(self, *args):
+        """Update color preview box."""
+        color = self.font_color_var.get()
+        color_map = {
+            "white": "#FFFFFF",
+            "black": "#000000",
+            "red": "#FF0000",
+            "blue": "#0000FF",
+            "green": "#00FF00",
+            "yellow": "#FFFF00",
+            "cyan": "#00FFFF",
+            "magenta": "#FF00FF"
+        }
+
+        # If it's a named color, convert to hex
+        if color in color_map:
+            hex_color = color_map[color]
+        elif color.startswith("#"):
+            hex_color = color
+        else:
+            hex_color = "#FFFFFF"
+
+        self.color_preview.config(bg=hex_color)
+
+    def _choose_color(self):
+        """Open color chooser dialog."""
+        from tkinter import colorchooser
+        color = colorchooser.askcolor(title="选择颜色")
+        if color[1]:  # color[1] is the hex code
+            self.font_color_var.set(color[1])
+
+    def _on_opacity_change(self, value):
+        """Update opacity label when slider changes."""
+        self.font_opacity_value_label.config(text=f"{int(float(value))}%")
+
+    def _on_image_scale_change(self, value):
+        """Update image scale label when slider changes."""
+        self.watermark_image_scale_label.config(text=f"{int(float(value) * 100)}%")
+
+    def _on_image_opacity_change(self, value):
+        """Update image opacity label when slider changes."""
+        self.watermark_image_opacity_label.config(text=f"{int(float(value))}%")
+
+    def _select_watermark_image(self):
+        """Select watermark image file."""
+        file_path = filedialog.askopenfilename(
+            title="选择水印图片",
+            filetypes=[
+                ("图片文件", "*.png *.jpg *.jpeg *.bmp"),
+                ("所有文件", "*.*")
+            ]
+        )
+        if file_path:
+            self.watermark_image_path_var.set(file_path)
+
+    def _check_font_compatibility(self, text: str, font_family: str, font_size: int,
+                                   font_bold: bool, font_italic: bool) -> tuple[bool, list]:
+        """
+        Check if the selected font can display all characters in the text.
+
+        Returns:
+            tuple: (is_compatible, unsupported_chars)
+        """
+        try:
+            from fontTools.ttLib import TTFont
+        except ImportError:
+            # If fontTools is not available, use fallback method
+            return self._check_font_compatibility_fallback(text, font_family, font_size,
+                                                           font_bold, font_italic)
+
+        # Get font file path
+        font_paths = self._get_font_file_paths(font_family, font_bold, font_italic)
+
+        # Try to load font file
+        font_file = None
+        for font_path in font_paths:
+            try:
+                if Path(font_path).exists():
+                    font_file = font_path
+                    break
+            except Exception:
+                continue
+
+        if font_file is None:
+            # If can't find font file, assume compatible
+            return True, []
+
+        try:
+            # Load font using fontTools
+            ttfont = TTFont(font_file)
+
+            # Get the cmap (character map) table
+            cmap = ttfont.getBestCmap()
+            if cmap is None:
+                # No cmap available, assume compatible
+                return True, []
+
+            # Check each unique character in the text
+            unsupported_chars = []
+            unique_chars = set(text)
+
+            for char in unique_chars:
+                # Skip whitespace characters
+                if char.isspace():
+                    continue
+
+                # Check if character's Unicode code point is in the cmap
+                char_code = ord(char)
+                if char_code not in cmap:
+                    unsupported_chars.append(char)
+
+            ttfont.close()
+
+            is_compatible = len(unsupported_chars) == 0
+            return is_compatible, unsupported_chars
+
+        except Exception as e:
+            # If any error occurs, use fallback method
+            print(f"Error checking font with fontTools: {e}")
+            return self._check_font_compatibility_fallback(text, font_family, font_size,
+                                                           font_bold, font_italic)
+
+    def _check_font_compatibility_fallback(self, text: str, font_family: str, font_size: int,
+                                           font_bold: bool, font_italic: bool) -> tuple[bool, list]:
+        """
+        Fallback method to check font compatibility using PIL rendering comparison.
+
+        This method compares the rendered glyphs of different characters.
+        If they render identically, they're likely both using .notdef glyph.
+        """
+        from PIL import ImageFont, ImageDraw, Image
+        import numpy as np
+
+        # Get font file path
+        font_paths = self._get_font_file_paths(font_family, font_bold, font_italic)
+
+        # Try to load font
+        font = None
+        for font_path in font_paths:
+            try:
+                font = ImageFont.truetype(font_path, font_size)
+                break
+            except (IOError, OSError):
+                continue
+
+        if font is None:
+            # If can't load font, assume compatible
+            return True, []
+
+        # Render a known unsupported character (or use a rare Unicode character)
+        # to get the .notdef glyph appearance
+        test_char = '\uffff'  # A character unlikely to be in any font
+        reference_img = Image.new('L', (100, 100), 0)
+        reference_draw = ImageDraw.Draw(reference_img)
+
+        try:
+            reference_draw.text((10, 10), test_char, font=font, fill=255)
+            reference_array = np.array(reference_img)
+        except Exception:
+            # If we can't render the reference, assume compatible
+            return True, []
+
+        # Check each unique character in the text
+        unsupported_chars = []
+        unique_chars = set(text)
+
+        for char in unique_chars:
+            # Skip whitespace characters
+            if char.isspace():
+                continue
+
+            try:
+                # Render the character
+                test_img = Image.new('L', (100, 100), 0)
+                test_draw = ImageDraw.Draw(test_img)
+                test_draw.text((10, 10), char, font=font, fill=255)
+                test_array = np.array(test_img)
+
+                # Compare with reference .notdef glyph
+                # If they're very similar, the character is not supported
+                if test_array.shape == reference_array.shape:
+                    # Calculate similarity
+                    diff = np.abs(test_array.astype(int) - reference_array.astype(int))
+                    similarity = 1.0 - (np.sum(diff) / (test_array.size * 255))
+
+                    # If similarity is very high (>0.95), likely the same .notdef glyph
+                    if similarity > 0.95:
+                        unsupported_chars.append(char)
+
+            except Exception:
+                # If any error occurs, assume the character might be unsupported
+                unsupported_chars.append(char)
+
+        is_compatible = len(unsupported_chars) == 0
+        return is_compatible, unsupported_chars
+
+    def _get_font_file_paths(self, font_family: str, font_bold: bool, font_italic: bool) -> list:
+        """Get font file paths based on font family and style."""
+        font_family_lower = font_family.lower()
+        windows_fonts = "C:/Windows/Fonts/"
+
+        # Common font mappings
+        font_map = {
+            "arial": ["arial.ttf", "arialbd.ttf", "ariali.ttf", "arialbi.ttf"],
+            "times new roman": ["times.ttf", "timesbd.ttf", "timesi.ttf", "timesbi.ttf"],
+            "courier new": ["cour.ttf", "courbd.ttf", "couri.ttf", "courbi.ttf"],
+            "comic sans ms": ["comic.ttf", "comicbd.ttf", "comici.ttf"],
+            "verdana": ["verdana.ttf", "verdanab.ttf", "verdanai.ttf", "verdanaz.ttf"],
+            "georgia": ["georgia.ttf", "georgiab.ttf", "georgiai.ttf", "georgiaz.ttf"],
+            "calibri": ["calibri.ttf", "calibrib.ttf", "calibrii.ttf", "calibriz.ttf"],
+        }
+
+        font_files = font_map.get(font_family_lower, ["arial.ttf"])
+
+        # Select based on style
+        if font_bold and font_italic:
+            font_file = font_files[3] if len(font_files) > 3 else font_files[0]
+        elif font_bold:
+            font_file = font_files[1] if len(font_files) > 1 else font_files[0]
+        elif font_italic:
+            font_file = font_files[2] if len(font_files) > 2 else font_files[0]
+        else:
+            font_file = font_files[0]
+
+        paths = [windows_fonts + font_file, font_file]
+        # Linux fallback
+        paths.append("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")
+
+        return paths
+
     def _get_export_config(self) -> Optional[ExportConfig]:
         """Build export configuration from UI."""
         output_dir = self.output_dir_var.get()
@@ -716,7 +1182,20 @@ class MainWindow:
         # Map string values to enums
         naming_rule = NamingRule(self.naming_rule_var.get())
         output_format = OutputFormat[self.output_format_var.get()]
-        position = WatermarkPosition(self.position_var.get())
+
+        # Get watermark type
+        watermark_type_map = {
+            "text": WatermarkType.TEXT,
+            "image": WatermarkType.IMAGE,
+            "exif_date": WatermarkType.EXIF_DATE
+        }
+        watermark_type = watermark_type_map[self.watermark_type_var.get()]
+
+        # Get position based on watermark type
+        if watermark_type == WatermarkType.IMAGE:
+            position = WatermarkPosition(self.image_position_var.get())
+        else:
+            position = WatermarkPosition(self.position_var.get())
 
         # Map resize mode from Chinese to enum
         resize_mode_map = {
@@ -728,15 +1207,37 @@ class MainWindow:
         resize_mode = resize_mode_map[self.resize_mode_var.get()]
         resize_value = self.resize_value_var.get() if resize_mode != ResizeMode.NONE else None
 
+        # Get watermark image path if applicable
+        watermark_image_path = None
+        if watermark_type == WatermarkType.IMAGE and self.watermark_image_path_var.get():
+            watermark_image_path = Path(self.watermark_image_path_var.get())
+
         return ExportConfig(
             output_dir=output_path,
             naming_rule=naming_rule,
             custom_text=self.custom_text_var.get(),
             output_format=output_format,
+            # Watermark type
+            watermark_type=watermark_type,
+            # Text watermark settings
+            watermark_text=self.watermark_text_var.get(),
+            font_family=self.font_family_var.get(),
             font_size=self.font_size_var.get(),
+            font_bold=self.font_bold_var.get(),
+            font_italic=self.font_italic_var.get(),
             font_color=self.font_color_var.get(),
+            font_opacity=self.font_opacity_var.get(),
+            text_shadow=self.text_shadow_var.get(),
+            text_stroke=self.text_stroke_var.get(),
+            stroke_width=self.stroke_width_var.get(),
             position=position,
+            # Image watermark settings
+            watermark_image_path=watermark_image_path,
+            watermark_image_scale=self.watermark_image_scale_var.get(),
+            watermark_image_opacity=self.watermark_image_opacity_var.get(),
+            # JPEG quality control
             jpeg_quality=self.jpeg_quality_var.get(),
+            # Image resize options
             resize_mode=resize_mode,
             resize_value=resize_value
         )
@@ -750,6 +1251,41 @@ class MainWindow:
         config = self._get_export_config()
         if not config:
             return
+
+        # Check font compatibility for text watermarks
+        if config.watermark_type in [WatermarkType.TEXT, WatermarkType.EXIF_DATE]:
+            # Determine the text to check
+            if config.watermark_type == WatermarkType.TEXT:
+                check_text = config.watermark_text
+            else:  # EXIF_DATE
+                # Collect all EXIF dates from images to check
+                check_text = " ".join([img.exif_date for img in self.image_files if img.exif_date])
+
+            if check_text:  # Only check if there's text to display
+                is_compatible, unsupported_chars = self._check_font_compatibility(
+                    check_text,
+                    config.font_family,
+                    config.font_size,
+                    config.font_bold,
+                    config.font_italic
+                )
+
+                if not is_compatible:
+                    # Show error message with unsupported characters
+                    char_list = "、".join([f"'{char}'" for char in unsupported_chars[:10]])
+                    if len(unsupported_chars) > 10:
+                        char_list += f" 等{len(unsupported_chars)}个字符"
+
+                    error_msg = (
+                        f"所选字体 '{config.font_family}' 不支持以下字符:\n\n"
+                        f"{char_list}\n\n"
+                        f"这些字符可能无法正常显示。\n\n"
+                        f"建议:\n"
+                        f"1. 选择支持这些字符的字体（如Arial Unicode MS、微软雅黑等）\n"
+                        f"2. 修改水印文本内容"
+                    )
+                    messagebox.showerror("字体兼容性错误", error_msg)
+                    return
 
         # Check for overwrite condition
         naming_rule = self.naming_rule_var.get()
@@ -778,12 +1314,18 @@ class MainWindow:
         self.progress_var.set(0)
 
         for i, img_file in enumerate(self.image_files):
-            # Check if watermark text is available
-            if not img_file.exif_date:
-                skip_count += 1
-                self.progress_var.set((i + 1) / total * 100)
-                self.root.update_idletasks()
-                continue
+            # Determine watermark text based on type
+            if config.watermark_type == WatermarkType.EXIF_DATE:
+                watermark_text = img_file.exif_date
+                if not watermark_text:
+                    skip_count += 1
+                    self.progress_var.set((i + 1) / total * 100)
+                    self.root.update_idletasks()
+                    continue
+            elif config.watermark_type == WatermarkType.TEXT:
+                watermark_text = config.watermark_text
+            else:  # IMAGE
+                watermark_text = ""  # Not used for image watermarks
 
             # Check for overwrite
             output_filename = config.get_output_filename(img_file.path)
@@ -791,7 +1333,7 @@ class MainWindow:
                 overwrite_warnings.append(img_file.path.name)
 
             # Process image
-            watermarked = processor.add_watermark(img_file.path, img_file.exif_date)
+            watermarked = processor.add_watermark(img_file.path, watermark_text)
             if watermarked:
                 output_path = config.output_dir / output_filename
                 if processor.save_image(watermarked, output_path):
