@@ -61,7 +61,7 @@ class ExportConfig:
     # Text watermark settings
     watermark_text: str = ""  # Custom text for text watermark
     font_family: str = "Arial"
-    font_size: int = 36
+    font_size: int = 300
     font_bold: bool = False
     font_italic: bool = False
     font_color: str = "white"

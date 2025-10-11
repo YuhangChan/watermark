@@ -261,9 +261,9 @@ python add_watermark.py <图片目录路径> [可选参数]
 ```
 
 参数说明：
-- `-s, --size`: 字体大小（默认：36）
+- `-s, --size`: 字体大小（默认：300）
 - `-c, --color`: 字体颜色（默认：white）
-- `-p, --position`: 水印位置（默认：bottom-right）
+- `-p, --position`: 水印位置（默认：center）
 
 ## 打包为可执行文件
 

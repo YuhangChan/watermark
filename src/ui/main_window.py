@@ -535,7 +535,7 @@ class MainWindow:
 
         # Font size
         ttk.Label(self.text_settings_frame, text="字体大小:").grid(row=text_row, column=0, sticky=tk.W, pady=5)
-        self.font_size_var = tk.IntVar(value=36)
+        self.font_size_var = tk.IntVar(value=300)
         self.font_size_var.trace_add('write', lambda *args: self._update_preview())
         ttk.Spinbox(self.text_settings_frame, from_=10, to=200, textvariable=self.font_size_var, width=15).grid(
             row=text_row, column=1, sticky=tk.W, pady=5)
