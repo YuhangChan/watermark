@@ -47,6 +47,11 @@ class MainWindow:
 
         self._setup_ui()
         self._setup_menu()
+
+        # Initialize default center position for all watermark types
+        self._set_position("center")
+        self._set_image_position("center")
+
         self._load_startup_config()
 
         # Save config on window close
@@ -610,7 +615,7 @@ class MainWindow:
         position_grid_frame = ttk.Frame(self.text_settings_frame)
         position_grid_frame.grid(row=text_row, column=1, sticky=tk.W, pady=5)
 
-        self.position_var = tk.StringVar(value="bottom-right")
+        self.position_var = tk.StringVar(value="center")
 
         # Create 3x3 grid buttons
         position_buttons_map = [
@@ -715,7 +720,7 @@ class MainWindow:
         image_position_grid_frame = ttk.Frame(self.image_settings_frame)
         image_position_grid_frame.grid(row=image_row, column=1, sticky=tk.W, pady=5)
 
-        self.image_position_var = tk.StringVar(value="bottom-right")
+        self.image_position_var = tk.StringVar(value="center")
 
         # Create 3x3 grid buttons for image watermark
         for i, row_positions in enumerate(position_buttons_map):
@@ -1390,13 +1395,12 @@ class MainWindow:
             # Calculate the scale factor from original to display
             self.display_to_original_scale = original_image.width / display_width
 
-            # Create a smaller working image for preview (for performance)
-            # Work at display resolution, then apply watermark at proportional size
-            working_image = original_image.resize((display_width, display_height), Image.Resampling.LANCZOS)
+            # For accurate preview: Generate watermark at ORIGINAL resolution
+            # then scale down the entire image (preserves relative watermark size)
+            watermarked_original = self._generate_preview_with_watermark(original_image)
 
-            # Generate watermark at display resolution
-            # The _get_preview_config will scale font sizes appropriately
-            watermarked = self._generate_preview_with_watermark(working_image)
+            # Now scale down the watermarked image to display resolution
+            watermarked = watermarked_original.resize((display_width, display_height), Image.Resampling.LANCZOS)
 
             # Convert to PhotoImage for display
             self.preview_photo = ImageTk.PhotoImage(watermarked)
@@ -1431,6 +1435,11 @@ class MainWindow:
             else:  # IMAGE
                 watermark_text = ""
 
+            # IMPORTANT: Apply resize BEFORE adding watermark (matching add_watermark behavior)
+            # This ensures watermark size matches the final output
+            if config.resize_mode != ResizeMode.NONE:
+                image = processor._resize_image(image)
+
             # Apply watermark based on type
             if config.watermark_type == WatermarkType.IMAGE:
                 watermarked_image = processor._add_image_watermark(image)
@@ -1441,6 +1450,8 @@ class MainWindow:
 
         except Exception as e:
             print(f"Error generating watermarked preview: {e}")
+            import traceback
+            traceback.print_exc()
             return image
 
     def _get_preview_config(self, image_size: tuple) -> Optional[ExportConfig]:
@@ -1469,11 +1480,19 @@ class MainWindow:
             custom_x = getattr(self, 'custom_position_x', None)
             custom_y = getattr(self, 'custom_position_y', None)
 
-            # Calculate scale factor from original to preview display
-            scale_factor = 1.0 / getattr(self, 'display_to_original_scale', 1.0)
+            # Get resize settings from UI
+            resize_mode_map = {
+                "不缩放": ResizeMode.NONE,
+                "按宽度": ResizeMode.BY_WIDTH,
+                "按高度": ResizeMode.BY_HEIGHT,
+                "按百分比": ResizeMode.BY_PERCENTAGE
+            }
+            resize_mode = resize_mode_map[self.resize_mode_var.get()]
+            resize_value = self.resize_value_var.get() if resize_mode != ResizeMode.NONE else None
 
-            # Create config with settings scaled for preview display
-            # This ensures the watermark looks the same size relative to the image
+            # For preview: use the ORIGINAL font size and ALL user settings
+            # Apply user's resize settings to match final output
+            # This ensures preview shows exactly what will be exported
             return ExportConfig(
                 output_dir=Path("."),
                 naming_rule=NamingRule.ADD_SUFFIX,
@@ -1481,22 +1500,25 @@ class MainWindow:
                 output_format=OutputFormat.PNG,
                 # Watermark type
                 watermark_type=watermark_type,
-                # Text watermark settings (scaled to match display)
+                # Text watermark settings (use original values)
                 watermark_text=self.watermark_text_var.get(),
                 font_family=self.font_family_var.get(),
-                font_size=int(self.font_size_var.get() * scale_factor),
+                font_size=self.font_size_var.get(),
                 font_bold=self.font_bold_var.get(),
                 font_italic=self.font_italic_var.get(),
                 font_color=self.font_color_var.get(),
                 font_opacity=self.font_opacity_var.get(),
                 text_shadow=self.text_shadow_var.get(),
                 text_stroke=self.text_stroke_var.get(),
-                stroke_width=max(1, int(self.stroke_width_var.get() * scale_factor)),
+                stroke_width=self.stroke_width_var.get(),
                 position=position,
-                # Image watermark settings (scaled to match display)
+                # Image watermark settings (use original values)
                 watermark_image_path=watermark_image_path,
-                watermark_image_scale=self.watermark_image_scale_var.get() * scale_factor,
+                watermark_image_scale=self.watermark_image_scale_var.get(),
                 watermark_image_opacity=self.watermark_image_opacity_var.get(),
+                # Apply user's resize settings for accurate preview
+                resize_mode=resize_mode,
+                resize_value=resize_value,
                 # Rotation
                 rotation_angle=self.rotation_angle_var.get(),
                 # Custom position
